@@ -12,45 +12,25 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy>
     {
         packageRoot = AppPaths.Absolute(packageRoot);
         var root = Path.Combine(packageRoot, Policy.Folder);
-        if (!IsOwnedRoot(root)) return [];
-        foreach (var entry in Directory.EnumerateFileSystemEntries(root))
+        List<MigrationEnvironment<TDefinition>> result = [];
+        foreach (var identity in ReadIdentityDirectories(root, token))
         {
             token.ThrowIfCancellationRequested();
-            PackageFiles.CheckPath(entry);
-            if (Path.GetFileName(entry) == RootMarker && File.Exists(entry)) continue;
-            if (Path.GetFileName(entry) == "Environments" && Directory.Exists(entry)) continue;
-            throw new InvalidDataException("依赖分类目录包含未知内容，未扩大迁移或清理范围。");
-        }
-        List<MigrationEnvironment<TDefinition>> result = [];
-        var environments = Path.Combine(root, "Environments");
-        if (!Directory.Exists(environments)) return result;
-        foreach (var plugin in Directory.EnumerateFileSystemEntries(environments))
-        {
-            PackageFiles.CheckPath(plugin); AppPaths.ValidateId(Path.GetFileName(plugin));
-            if (!Directory.Exists(plugin)) throw new InvalidDataException("依赖插件环境目录格式无效。");
-            foreach (var identity in Directory.EnumerateFileSystemEntries(plugin))
+            var record = Read(identity);
+            if (validatePayload)
             {
-                token.ThrowIfCancellationRequested();
-                PackageFiles.CheckPath(identity);
-                if (!Directory.Exists(identity) || !EnvironmentPolicy.IsHash(Path.GetFileName(identity)))
-                    throw new InvalidDataException("依赖环境目录标识无效。");
-                var record = Read(identity);
-                if (validatePayload)
+                RequireNoUnknownFiles(identity, record);
+                foreach (var generation in Directory.EnumerateDirectories(identity))
                 {
-                    RequireNoUnknownFiles(identity, record);
-                    foreach (var generation in Directory.EnumerateDirectories(identity))
-                    {
-                        if (!record.GenerationHashes.TryGetValue(Path.GetFileName(generation), out var hash))
-                            throw new InvalidDataException("依赖环境存在未完成的准备代次，请先重试准备或备份处理后迁移。");
-                        ValidateGenerationAsync(generation, hash, token,
-                            allowMissing: Path.GetFileName(generation) != record.Generation).GetAwaiter().GetResult();
-                    }
-                    // A consented preparation can fail before creating any generation. Its input record remains ordinary copy data.
-                    if (record.Generation is null) continue;
+                    if (!record.GenerationHashes.TryGetValue(Path.GetFileName(generation), out var hash))
+                        throw new InvalidDataException("依赖环境存在未完成的准备代次，请先重试准备或备份处理后迁移。");
+                    ValidateGenerationAsync(generation, hash, token,
+                        allowMissing: Path.GetFileName(generation) != record.Generation).GetAwaiter().GetResult();
                 }
-                result.Add(new(Path.GetRelativePath(packageRoot, identity), record.Definition!));
-                if (result.Count > 1024) throw new InvalidDataException("依赖环境数量超过限制。");
+                // A consented preparation can fail before creating any generation. Its input record remains ordinary copy data.
+                if (record.Generation is null) continue;
             }
+            result.Add(new(Path.GetRelativePath(packageRoot, identity), record.Definition!));
         }
         return result;
     }

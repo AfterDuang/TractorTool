@@ -97,7 +97,7 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
                 RequireNotRetained(e);
                 if (e.Users.Count != 0) throw new InvalidOperationException("依赖仍被使用，不能重新安装。");
                 e.InstallCancellation = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
-                e.Phase = PackagePhase.Downloading; e.Error = ""; e.Downloaded = 0; e.Total = null;
+                e.Phase = PackagePhase.Downloading; e.RetryValidation = false; e.Error = ""; e.Downloaded = 0; e.Total = null;
                 e.Operation = StartOperation(async () =>
                 {
                     _log.Write("Packages", $"{package.Id} {package.Version}：开始下载并安装依赖。");
@@ -125,7 +125,7 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
             if (!CanRemove(e)) throw new InvalidOperationException("依赖仍被插件引用、正在使用或引用状态不可确认，不能清理。");
             var originalPhase = e.Phase;
             var failurePhase = PackagePhase.Failed;
-            e.Phase = PackagePhase.Installing; e.Error = "";
+            e.Phase = PackagePhase.Installing; e.RetryValidation = false; e.Error = "";
             task = e.Operation = StartOperation(() =>
             {
                 // Wait for the caller to publish this operation before capturing its identity.
@@ -183,7 +183,7 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
             var e = Find(package);
             RequireSupportedKind(e.Definition.Kind, supportsNativeLibraries);
             _ = DeclaredDownload(package, e.Definition);
-            if (e.Phase != PackagePhase.Ready || e.Operation is not null) throw new InvalidOperationException("请先在设置中安装所需的外部工具。");
+            if (!e.CanValidateInstalled || e.Operation is not null) throw new InvalidOperationException("请先在设置中安装所需的外部工具。");
             e.Users[owner] = e.Users.GetValueOrDefault(owner) + 1;
             var completion = new TaskCompletionSource<IPackageLease>(TaskCreationOptions.RunContinuationsAsynchronously);
             _operations.Add(completion.Task);
@@ -203,6 +203,13 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
                     if (e.Definition.Kind == PackageKind.NativeLibrary)
                         await NativePackageIntegrity.ValidateAsync(e.Directory, e.Definition, receipt.ManifestHash!, linked.Token).ConfigureAwait(false);
                     linked.Token.ThrowIfCancellationRequested();
+                    lock (_gate)
+                    {
+                        // A concurrent validation may have proved corruption while this request was reading.
+                        if (!e.CanValidateInstalled) throw new InvalidDataException(e.Error);
+                        e.Phase = PackagePhase.Ready; e.RetryValidation = false; e.Error = "";
+                    }
+                    Notify();
                     completion.TrySetResult(new Lease(e.Directory, new ReadOnlyDictionary<string, string>(e.Definition.Tools.ToDictionary(
                         p => p.Key, p => PackageFiles.SafePath(e.Directory, p.Value.Path))),
                         new ReadOnlyDictionary<string, string>(e.Definition.Libraries.ToDictionary(
@@ -215,7 +222,13 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
                     // Publish failure and release the reservation together; no old failure may overwrite a new install.
                     lock (_gate)
                     {
-                        e.Phase = PackagePhase.Failed; e.Error = ex.Message;
+                        if (e.CanValidateInstalled)
+                        {
+                            // A read failure does not prove damaged bytes. The next request must revalidate everything.
+                            e.RetryValidation = ex is UnauthorizedAccessException ||
+                                ex is IOException and not FileNotFoundException and not DirectoryNotFoundException;
+                            e.Phase = PackagePhase.Failed; e.Error = ex.Message;
+                        }
                         if (--e.Users[owner] == 0) e.Users.Remove(owner);
                     }
                     Notify(); completion.TrySetException(ex);
@@ -436,7 +449,7 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
         if (receipt is null) return null;
         foreach (var (name, tool) in e.Definition.Tools)
             if (!receipt.Tools.TryGetValue(name, out var hash) || hash is null || hash.Length != 64 || !hash.All(Uri.IsHexDigit) ||
-                !File.Exists(PackageFiles.SafePath(e.Directory, tool.Path))) throw new InvalidDataException("工具文件缺失或安装记录无效。");
+                !IsRegularFile(PackageFiles.SafePath(e.Directory, tool.Path))) throw new InvalidDataException("工具文件缺失或安装记录无效。");
         if (receipt.Schema is 3 or 4)
             NativePackageIntegrity.ValidateReceiptMetadata(e.Directory, receipt.ManifestHash!);
         return receipt;
@@ -450,7 +463,7 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
         lock (_gate) e.HasFiles = hasFiles;
         if (!hasFiles) return null;
         var path = PackageFiles.SafePath(e.Directory, "receipt.json");
-        if (!File.Exists(path) || new FileInfo(path).Length > 65536) throw new InvalidDataException("工具安装记录缺失或过大。");
+        if (!IsRegularFile(path) || new FileInfo(path).Length > 65536) throw new InvalidDataException("工具安装记录缺失或过大。");
         var receipt = JsonSerializer.Deserialize<Receipt>(File.ReadAllText(path));
         if (receipt is null || receipt.Schema is not (1 or 2 or 3 or 4) || !string.Equals(receipt.ArchiveHash, e.Definition.Sha256, StringComparison.OrdinalIgnoreCase) || receipt.Tools is null ||
             receipt.Tools.Count != e.Definition.Tools.Count || receipt.InstalledBytes <= 0 || receipt.InstalledBytes > 1024L * 1024 * 1024)
@@ -468,6 +481,12 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
             throw new InvalidDataException("运行库安装记录缺少有效的载荷摘要，无法确认目录归属。");
         lock (_gate) e.OwnershipConfirmed = true;
         return receipt;
+    }
+    private static bool IsRegularFile(string path)
+    {
+        // Exists hides access errors; preserve them so an unreadable file is not classified as missing.
+        var attributes = new FileInfo(path).Attributes;
+        return attributes != (FileAttributes)(-1) && (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0;
     }
     private static void RequireNotRetained(Entry e)
     {
@@ -506,7 +525,7 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
     }
     private void SetState(Entry e, PackagePhase phase, string error = "")
     {
-        lock (_gate) { e.Phase = phase; e.Error = error; if (phase == PackagePhase.Missing) e.InstalledBytes = null; }
+        lock (_gate) { e.Phase = phase; e.RetryValidation = false; e.Error = error; if (phase == PackagePhase.Missing) e.InstalledBytes = null; }
         if (phase == PackagePhase.Ready) _log.Write("Packages", $"{e.Definition.Package.Id} {e.Definition.Package.Version}：依赖就绪。");
         Notify();
     }
@@ -541,6 +560,8 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
         public PackageDefinition Definition { get; set; } = definition;
         public string Directory { get; } = directory;
         public PackagePhase Phase;
+        public bool RetryValidation;
+        public bool CanValidateInstalled => Phase == PackagePhase.Ready || RetryValidation;
         public string Error = "";
         public long Downloaded;
         public long? Total;

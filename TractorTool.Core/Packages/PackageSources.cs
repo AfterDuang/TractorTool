@@ -144,10 +144,10 @@ public sealed partial class ExternalPackageService
             EnsureRunning();
             RecoverBeforeRequest(package);
             _entries.TryGetValue(package, out var e);
-            if (e is not null && e.Phase != PackagePhase.Ready) { RequireOwnedFiles(e); RequireNotRetained(e); }
+            if (e is not null && !e.CanValidateInstalled) { RequireOwnedFiles(e); RequireNotRetained(e); }
             var recipe = DeclaredDownload(package, e?.Definition);
             RequireSupportedKind(e?.Definition.Kind ?? recipe?.Kind ?? PackageKind.Tool, supportsNativeLibraries);
-            if (e is not null && (e.Phase == PackagePhase.Ready || e.Preparation is not null || e.Operation is not null)) return Task.CompletedTask;
+            if (e is not null && (e.CanValidateInstalled || e.Preparation is not null || e.Operation is not null)) return Task.CompletedTask;
             if (e is not null && !HasDownload(package) && e.SourceAvailable && e.Definition.Archives.Count == 0)
             {
                 RequireInstallSource(e.Source!);

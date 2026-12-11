@@ -850,6 +850,102 @@ internal static class PackageChecks
             var lease = await allowed.AcquireAsync(Key); allowed.Dispose(); lease.Dispose();
             Require(service.GetStatus(Key).Users.Count == 0); await service.RemoveAsync(Key);
         });
+        foreach (var relative in new[] { "receipt.json", "bin/tool.exe" })
+        if (OperatingSystem.IsWindows()) Test("a temporary read lock retries full tool validation offline: " + relative, async path =>
+        {
+            var downloads = 0;
+            using var http = new HttpClient(new Handler((request, _) =>
+            {
+                if (++downloads != 1) throw new Exception("Validation retry attempted another download.");
+                return Task.FromResult(Response(request, Archive()));
+            }));
+            var runner = new Probe();
+            await using var service = Create(path, http, runner);
+            await service.InstallAsync(Key);
+            service.ConfirmInstallAsync = (_, _) => throw new Exception("Validation retry requested installation consent.");
+            using var scope = service.CreateScope("Retry", [Key], CancellationToken.None);
+            var file = Path.Combine(service.GetStatus(Key).Directory, relative);
+            using (var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                await Throws<IOException>(() => scope.AcquireAsync(Key));
+            Require(service.GetStatus(Key) is { Phase: PackagePhase.Failed, Users.Count: 0 }, "Failed validation must release its lease reservation.");
+            using (var canceled = new CancellationTokenSource())
+            {
+                void CancelValidation() => canceled.Cancel();
+                service.Changed += CancelValidation;
+                try { await Throws<OperationCanceledException>(() => scope.AcquireAsync(Key, canceled.Token)); }
+                finally { service.Changed -= CancelValidation; }
+                Require(service.GetStatus(Key) is { Phase: PackagePhase.Failed, Users.Count: 0 },
+                    "Canceling revalidation must release its reservation without discarding retry eligibility.");
+            }
+            using (var lease = await scope.TryRequestAsync(Key))
+                Require(lease is not null && service.GetStatus(Key).Phase == PackagePhase.Ready, "Released read locks must recover without repair.");
+            Require(downloads == 1 && runner.Calls == 1 && service.GetStatus(Key).Users.Count == 0,
+                "A read retry must neither download, execute the probe, nor leak a reservation.");
+        });
+        foreach (var missing in new[] { false, true })
+        if (OperatingSystem.IsWindows()) Test("a transient read failure does not hide later " + (missing ? "missing" : "changed") + " tool bytes", async path =>
+        {
+            using var http = Client(Archive()); await using var service = Create(path, http, new Probe());
+            await service.InstallAsync(Key);
+            using var scope = service.CreateScope("Retry", [Key], CancellationToken.None);
+            var file = Path.Combine(service.GetStatus(Key).Directory, "bin", "tool.exe");
+            var original = File.ReadAllBytes(file);
+            using (var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                await Throws<IOException>(() => scope.AcquireAsync(Key));
+            if (missing) File.Delete(file); else File.WriteAllText(file, "changed payload");
+            await Throws<InvalidDataException>(() => scope.AcquireAsync(Key));
+            File.WriteAllBytes(file, original);
+            var prompts = 0;
+            service.ConfirmInstallAsync = (_, _) => { prompts++; return Task.FromResult(false); };
+            Require(await scope.TryRequestAsync(Key) is null && prompts == 1 && service.GetStatus(Key).Phase == PackagePhase.Failed,
+                "Confirmed damage must require repair consent even if another writer restores the bytes.");
+        });
+        foreach (var lateReadFailure in new[] { false, true })
+        if (OperatingSystem.IsWindows()) Test("concurrent confirmed tool damage survives a delayed " + (lateReadFailure ? "read failure" : "successful validation"), async path =>
+        {
+            using var http = Client(Archive()); await using var service = Create(path, http, new Probe());
+            await service.InstallAsync(Key);
+            using var scope = service.CreateScope("Concurrent", [Key], CancellationToken.None);
+            var file = Path.Combine(service.GetStatus(Key).Directory, "bin", "tool.exe");
+            var original = File.ReadAllBytes(file);
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release = new ManualResetEventSlim();
+            var paused = 0;
+            void PauseFirstValidation()
+            {
+                if (Interlocked.Exchange(ref paused, 1) != 0) return;
+                entered.TrySetResult();
+                if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Validation fixture was not released.");
+            }
+            service.Changed += PauseFirstValidation;
+            var delayed = scope.AcquireAsync(Key);
+            FileStream? held = null;
+            try
+            {
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                File.WriteAllText(file, "confirmed corrupt payload");
+                await Throws<InvalidDataException>(() => scope.AcquireAsync(Key));
+                var diagnostic = service.GetStatus(Key).Error;
+                File.WriteAllBytes(file, original);
+                if (lateReadFailure) held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                release.Set();
+                if (lateReadFailure) await Throws<IOException>(() => delayed);
+                else await Throws<InvalidDataException>(() => delayed);
+                held?.Dispose(); held = null;
+                var status = service.GetStatus(Key);
+                Require(status.Phase == PackagePhase.Failed && status.Error == diagnostic && status.Users.Count == 0,
+                    "A later completion must preserve the concurrent integrity failure and release its reservation.");
+                var prompts = 0;
+                service.ConfirmInstallAsync = (_, _) => { prompts++; return Task.FromResult(false); };
+                Require(await scope.TryRequestAsync(Key) is null && prompts == 1,
+                    "A late transient error must not restore validation eligibility after confirmed corruption.");
+            }
+            finally
+            {
+                release.Set(); held?.Dispose(); service.Changed -= PauseFirstValidation;
+                try { using var remaining = await delayed; } catch (Exception) { }
+            }
+        });
         Test("tampered tool fails acquisition without stale Ready notification", async path =>
         {
             using var http = Client(Archive()); await using var service = Create(path, http, new Probe());
@@ -957,7 +1053,7 @@ internal static class PackageChecks
     }
     private sealed class Log(Action<string, Exception?>? written = null) : IAppLog
     { public void Write(string source, string message, Exception? error = null) => written?.Invoke(message, error); }
-    private static void Require(bool value) { if (!value) throw new Exception("Package assertion failed."); }
+    private static void Require(bool value, string message = "Package assertion failed.") { if (!value) throw new Exception(message); }
     private static void Equal<T>(T value, T expected) => Require(EqualityComparer<T>.Default.Equals(value, expected));
     private static async Task Throws<T>(Func<Task> action) where T : Exception
     { try { await action(); } catch (T) { return; } throw new Exception("Expected " + typeof(T).Name); }

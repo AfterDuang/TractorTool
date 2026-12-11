@@ -607,6 +607,7 @@ Check("Dependency settings separate installed packages and persistent GitHub sou
 });
 AppearanceChecks.Run(Check, Pump, output);
 HostFailureChecks.Run(Check, Pump, output);
+WindowsSessionShutdownChecks.Run(Check);
 PluginLifecycleChecks.Run(Check, Pump, output, fixtureDirectory, compatibility);
 PackageCategoryChecks.Run(Check, Pump, output, log);
 Check("First dependency transfer appears in settings and can be cancelled", () =>

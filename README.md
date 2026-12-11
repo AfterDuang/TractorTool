@@ -66,7 +66,7 @@ ZIP 版也使用上述数据目录。数据迁移不移动插件程序；卸载�
 
 插件页“清理历史版本”先预览具体版本，确认后重启清理旧程序并解除对应回退记录；数据、恢复快照和下载依赖保留。已手动删除的旧回退目录也可通过此入口处理，之后再到 Packages 清理无引用的旧依赖。
 
-下载内容与插件业务数据分开：工具沿用 `Packages/<包标识>`，DLL、Python、Node 分别位于 `Packages/DLL`、`Packages/uv`、`Packages/Node`。语言缓存放在对应 `Cache` 子目录；迁移时按原锁在新位置重建环境，验证成功后再切换。
+下载内容与插件业务数据分开：工具沿用 `Packages/<包标识>`，DLL、Python、Node 分别位于 `Packages/DLL`、`Packages/uv`、`Packages/Node`。语言缓存位于数据根的 `Cache/uv`、`Cache/Node`；迁移时按原锁在新位置重建环境，验证成功后再切换。
 
 迁移成功后清理旧业务数据，默认位置保留启动定位信息。确认自定义数据目录已删除且没有未完成迁移时，下次启动在默认位置重新初始化；权限或磁盘故障不会触发重置。迁移或重置在提交新位置后中断，会先完成恢复，再启动插件；失败时保留恢复记录并提示问题。完整规则见[数据与持久化](Docs/TractorTool.md#7-数据与持久化)。
 
@@ -119,17 +119,18 @@ dotnet build ./TractorTool.slnx -c Debug -m:1 -nr:false
 
 **框架负责连接、管理和统一交互，插件负责业务。** 公共能力按真实需求演进，不为尚未出现的场景预建复杂平台。
 
-下面列出当前软件框架的主要源码目录与入口，省略构建生成文件和单个插件的业务细节：
+下面列出当前源码的主要目录与入口，省略生成文件和插件业务细节；正式发布范围与当前源码的验证状态见[开发台账](Docs/DEVELOPMENT.md#current-status)，未发布改动不代表正式包已有能力。
 
 ```text
 TractorTool/
 ├─ TractorTool/                         宿主应用：组装服务与桌面交互
 │  ├─ Program.cs                       进程入口、启动参数与 Avalonia 初始化
-│  ├─ App.axaml / App.axaml.cs         应用资源、启动/迁移、服务组装与退出
+│  ├─ App.axaml / App.axaml.cs         应用资源、启动/迁移与服务组装
+│  ├─ App.Shutdown.cs                 显式退出、系统退出与共享清理协调
 │  ├─ Views/                          主窗口、主页、插件、设置、日志与任务界面
 │  ├─ ViewModels/                     导航、页面状态和用户操作协调
 │  ├─ Services/                       托盘、主题、页面注册、图标缓存与宿主对话框
-│  ├─ Platform/                       Windows 进程、安装互斥及窗口恢复等适配
+│  ├─ Platform/                       Windows 进程、安装互斥、窗口恢复及会话退出适配
 │  ├─ Styles/                         宿主窗口与导航样式
 │  └─ Assets/                         应用与内置导航图标
 ├─ TractorTool.Contracts/              与界面无关的公开插件协议
@@ -169,7 +170,7 @@ TractorTool/
 
 ### 阅读与修改入口
 
-先从 [Program.cs](TractorTool/Program.cs) → [App.axaml.cs](TractorTool/App.axaml.cs) 阅读启动、迁移与服务组装，再看 [MainViewModel](TractorTool/ViewModels/MainViewModel.cs) 和 [MainWindow](TractorTool/Views/MainWindow.axaml) 如何组织导航与页面。按关注的功能继续定位：
+先从 [Program.cs](TractorTool/Program.cs) → [App.axaml.cs](TractorTool/App.axaml.cs) 阅读启动、迁移与服务组装；退出协调见 [App.Shutdown.cs](TractorTool/App.Shutdown.cs)，Windows 会话消息适配见 [WindowsSessionShutdown](TractorTool/Platform/WindowsSessionShutdown.cs)。再看 [MainViewModel](TractorTool/ViewModels/MainViewModel.cs) 和 [MainWindow](TractorTool/Views/MainWindow.axaml) 如何组织导航与页面。按关注的功能继续定位：
 
 | 关注点 | 主要入口 |
 | --- | --- |

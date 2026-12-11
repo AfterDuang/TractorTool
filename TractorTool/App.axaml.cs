@@ -12,7 +12,6 @@ using TractorTool.Core.Packages.Node;
 using TractorTool.Core.Processes;
 using TractorTool.Core.Tasks;
 using TractorTool.Contracts;
-using TractorTool.Contracts.Tasks;
 using System.Net.Http;
 using TractorTool.Platform;
 using TractorTool.Services;
@@ -31,6 +30,8 @@ public partial class App : Application
     private static InstanceLease? _dataLease;
     private static InstanceLease? _migrationLease;
     private CancellationTokenSource? _startup;
+    private Task? _startupOperation;
+    private IDisposable? _sessionShutdown;
     private TrayService? _tray;
     private MainViewModel? _vm;
     private AppLog? _log;
@@ -41,9 +42,6 @@ public partial class App : Application
     private ProcessRunner? _packageProcesses;
     private HttpClient? _packageHttp;
     private BackgroundTaskService? _tasks;
-    private bool _confirmingExit;
-    private CancellationTokenSource? _exitConfirmation;
-    private Task? _shutdown;
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -54,6 +52,9 @@ public partial class App : Application
             _desktop = desktop;
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             var window = new MainWindow();
+            if (OperatingSystem.IsWindows())
+                _sessionShutdown = new WindowsSessionShutdown(EndWindowsSession,
+                    ex => WriteHostLog("系统退出清理未完成，保留恢复记录供下次启动处理。", ex));
             window.ShowStartup("正在启动 TractorTool…");
             _startup = new CancellationTokenSource();
             window.Closing += (_, e) =>
@@ -70,7 +71,8 @@ public partial class App : Application
             async void OnOpened(object? sender, EventArgs args)
             {
                 window.Opened -= OnOpened;
-                await StartAsync(desktop, window);
+                _startupOperation = StartAsync(desktop, window);
+                await _startupOperation;
             }
             desktop.MainWindow = window;
             if (OperatingSystem.IsWindows()) Program.RestoreSignal?.Listen(() => Dispatcher.UIThread.Post(Restore));
@@ -83,6 +85,7 @@ public partial class App : Application
             };
             desktop.Exit += (_, _) =>
             {
+                DisposeShellResource(() => _sessionShutdown?.Dispose());
                 DisposeShellResource(() => _vm?.Dispose());
                 DisposeShellResource(() => _tray?.Dispose());
             };
@@ -174,7 +177,8 @@ public partial class App : Application
             WriteHostLog("启动失败", ex);
             await StopServicesBoundedAsync();
             DisposeShellResource(() => _tray?.Dispose());
-            if (!_exiting) window.ShowStartupError(ex.Message + "\n请保留原数据与迁移记录，解决问题后重新启动。");
+            if (startup.IsCancellationRequested) FinishShutdown(desktop, 0);
+            else if (!_exiting) window.ShowStartupError(ex.Message + "\n请保留原数据与迁移记录，解决问题后重新启动。");
         }
         finally { startup.Dispose(); }
     }
@@ -248,111 +252,4 @@ public partial class App : Application
         window.Activate();
     }
 
-    private Task ExitAsync() => ExitCoreAsync(systemExit: false);
-    private async Task ExitCoreAsync(bool systemExit)
-    {
-        if (_exiting) return;
-        if (systemExit)
-        {
-            try { _exitConfirmation?.Cancel(); }
-            catch (Exception ex) { WriteHostLog("取消退出确认失败，继续停止服务。", ex); }
-        }
-        else
-        {
-            if (_confirmingExit) return;
-            _confirmingExit = true;
-            using var confirmation = new CancellationTokenSource();
-            _exitConfirmation = confirmation;
-            try
-            {
-                if (_tasks?.HasActive == true && _desktop?.MainWindow is MainWindow owner &&
-                    !await owner.ConfirmExitAsync(_tasks.Snapshot.Count(t => t.State is BackgroundTaskState.Queued or BackgroundTaskState.Running or BackgroundTaskState.Cancelling), confirmation.Token)) return;
-            }
-            catch (OperationCanceledException) { return; }
-            catch (Exception ex) { WriteHostLog("退出确认失败，保持运行。", ex); return; }
-            finally { _confirmingExit = false; _exitConfirmation = null; }
-        }
-        if (_exiting) return;
-        _exiting = true;
-        Task? stopping = null;
-        try
-        {
-            var surface = StartShutdownStep(() =>
-            {
-                if (_desktop?.MainWindow is MainWindow window) window.BeginShutdown();
-                return Task.CompletedTask;
-            });
-            WriteHostLog("退出：等待设置保存并停止任务、插件和常驻服务。");
-            stopping = Task.WhenAll(surface, StopServicesAsync());
-            await stopping.WaitAsync(TimeSpan.FromSeconds(10));
-        }
-        catch (Exception ex) { WriteHostLog("退出清理失败或超时", stopping?.Exception ?? ex); }
-        finally { FinishShutdown(_desktop, _ready ? 0 : 1); }
-    }
-
-    private Task StopServicesAsync()
-    {
-        if (_shutdown is not null) return _shutdown;
-        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _shutdown = completion.Task;
-        _ = CompleteAsync();
-        return _shutdown;
-
-        async Task CompleteAsync()
-        {
-            Task? stopping = null;
-            try
-            {
-                // Start every component even if an earlier synchronous cleanup prefix throws.
-                stopping = Task.WhenAll(
-                    StartShutdownStep(() => _vm?.BeginShutdown() ?? Task.CompletedTask),
-                    StartShutdownStep(() => _tasks?.BeginShutdownAsync() ?? Task.CompletedTask),
-                    StartShutdownStep(() => _plugins?.DisposeAsync().AsTask() ?? Task.CompletedTask),
-                    StopPackagesAsync());
-                await stopping;
-                completion.TrySetResult();
-            }
-            catch (Exception ex) { completion.TrySetException(stopping?.Exception ?? ex); }
-        }
-    }
-
-    private async Task StopServicesBoundedAsync()
-    {
-        try { await StopServicesAsync().WaitAsync(TimeSpan.FromSeconds(10)); }
-        catch (Exception ex) { WriteHostLog("启动结束后的服务清理失败或超时", ex); }
-    }
-
-    private static Task StartShutdownStep(Func<Task> stop)
-    {
-        try { return stop(); }
-        catch (Exception ex) { return Task.FromException(ex); }
-    }
-
-    private void FinishShutdown(IClassicDesktopStyleApplicationLifetime? desktop, int exitCode)
-    {
-        try { DisposeShellResource(() => _tray?.Dispose()); }
-        finally { desktop?.Shutdown(exitCode); }
-    }
-
-    private void DisposeShellResource(Action dispose)
-    {
-        try { dispose(); }
-        catch (Exception ex) { WriteHostLog("窗口资源释放失败", ex); }
-    }
-
-    private void WriteHostLog(string message, Exception? error = null)
-    {
-        try { _log?.Write("Host", message, error); }
-        catch (Exception ex) { System.Diagnostics.Trace.TraceError("{0}: {1}; 日志写入失败: {2}", message, error, ex); }
-    }
-
-    private async Task StopPackagesAsync()
-    {
-        var packages = StartShutdownStep(() => _packages?.DisposeAsync().AsTask() ?? Task.CompletedTask);
-        var processes = StartShutdownStep(() => _packageProcesses?.DisposeAsync().AsTask() ?? Task.CompletedTask);
-        var stopping = Task.WhenAll(packages, processes);
-        try { await stopping; }
-        catch when (stopping.Exception is { } failure) { throw failure; }
-        finally { _packageHttp?.Dispose(); }
-    }
 }

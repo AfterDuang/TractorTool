@@ -15,6 +15,60 @@ internal static class NodeEnvironmentChecks
         void Test(string name, Func<string, Task> body) => check("Node environments: " + name, () =>
             body(Path.Combine(root, "node-" + Guid.NewGuid().ToString("N"))).GetAwaiter().GetResult());
 
+        foreach (var missing in new[] { false, true })
+        Test("startup isolates a " + (missing ? "missing" : "malformed") + " record without blocking healthy environments", async path =>
+        {
+            var healthy = WriteFixture(path);
+            var damaged = WriteFixture(path, pluginId: "Damaged.Node");
+            var recordPath = Path.Combine(damaged.Identity, "environment.json");
+            var originalRecord = File.ReadAllText(recordPath);
+            if (missing) File.Delete(recordPath); else Write(recordPath, "{invalid json");
+            var retained = Directory.GetFiles(damaged.Identity, "*", SearchOption.AllDirectories).ToDictionary(file => file, File.ReadAllBytes);
+            using var handler = new NoNetwork(); using var http = new HttpClient(handler);
+            await using (var service = new NodeEnvironmentService(healthy.Packages, "win-x64", http, new NoRunner(), new Log(),
+                _ => throw new Exception("Startup isolation queried a source.")))
+            {
+                service.UpdateReferences([healthy.Environment.Definition, damaged.Environment.Definition], true, "");
+                service.ConfirmInstallAsync = (_, _) => throw new Exception("Startup isolation requested installation.");
+                Require(service.Error.Contains(damaged.Identity, StringComparison.Ordinal));
+                Require(service.GetEnvironments().Single().Identity == healthy.Environment.Definition.Identity);
+                using (var lease = await service.TryRequestAsync(healthy.Environment.Definition, "NodeFixture"))
+                    Require(lease?.NodePath == Path.Combine(healthy.Generation, "node", $"node-v{healthy.Environment.Definition.NodeVersion}-win-x64", "node.exe"));
+                await Reject<InvalidOperationException>(() => service.TryRequestAsync(damaged.Environment.Definition, "NodeFixture"));
+                await Reject<KeyNotFoundException>(() => service.InstallAsync(damaged.Environment.Definition.Identity));
+                await Reject<KeyNotFoundException>(() => service.RemoveAsync(damaged.Environment.Definition.Identity));
+                if (missing) await Reject<FileNotFoundException>(() => Task.FromResult(NodeEnvironmentService.ReadMigrationEnvironments(healthy.Packages)));
+                else await Reject<JsonException>(() => Task.FromResult(NodeEnvironmentService.ReadMigrationEnvironments(healthy.Packages)));
+                service.UpdateReferences([], true, "");
+                Require(service.GetEnvironments().Single().CanRemove);
+                await service.RemoveAsync(healthy.Environment.Definition.Identity);
+                Require(!Directory.Exists(healthy.Identity) && service.GetEnvironments().Count == 0 && handler.Calls == 0);
+                Require(retained.Count == Directory.GetFiles(damaged.Identity, "*", SearchOption.AllDirectories).Length &&
+                    retained.All(item => File.ReadAllBytes(item.Key).SequenceEqual(item.Value)));
+            }
+            Write(recordPath, originalRecord);
+            await using var reopened = new NodeEnvironmentService(damaged.Packages, "win-x64", http, new NoRunner(), new Log(), _ => false);
+            reopened.UpdateReferences([damaged.Environment.Definition], true, "");
+            using var recovered = await reopened.TryRequestAsync(damaged.Environment.Definition, "NodeFixture");
+            Require(reopened.Error.Length == 0 && recovered is not null && handler.Calls == 0);
+        });
+
+        Test("unknown identity contents remain a category-level startup failure", async path =>
+        {
+            var healthy = WriteFixture(path);
+            var damaged = WriteFixture(path, pluginId: "Damaged.Node");
+            var unexpected = Path.Combine(damaged.Identity, "unexpected.txt");
+            Write(unexpected, "retain");
+            using var handler = new NoNetwork(); using var http = new HttpClient(handler);
+            await using var service = new NodeEnvironmentService(healthy.Packages, "win-x64", http, new NoRunner(), new Log(), _ => false);
+            service.ConfirmInstallAsync = (_, _) => throw new Exception("Invalid storage requested installation.");
+            service.UpdateReferences([healthy.Environment.Definition], true, "");
+            Require(service.Error.Length != 0 && service.GetEnvironments().Count == 0 && !service.CanCleanCache);
+            await Reject<InvalidOperationException>(() => service.TryRequestAsync(healthy.Environment.Definition, "NodeFixture"));
+            await Reject<InvalidDataException>(() => Task.FromResult(NodeEnvironmentService.ReadMigrationEnvironments(healthy.Packages)));
+            Require(File.ReadAllText(unexpected) == "retain" && handler.Calls == 0);
+        });
+
         foreach (var changed in new[] { false, true })
         Test("locked installed environment retries validation " + (changed ? "and still rejects changed bytes" : "without reinstalling"), async path =>
         {
@@ -485,7 +539,7 @@ internal static class NodeEnvironmentChecks
 
     internal sealed record Fixture(string Packages, string Identity, string Generation, NodeMigrationEnvironment Environment);
 
-    internal static Fixture WriteFixture(string root)
+    internal static Fixture WriteFixture(string root, string pluginId = "NodeFixture")
     {
         var input = Path.Combine(root, "node-input");
         const string project = "{\"name\":\"node-fixture\",\"version\":\"1.0.0\",\"private\":true}";
@@ -495,7 +549,7 @@ internal static class NodeEnvironmentChecks
         {
             Id = "worker", NodeVersion = NodeEnvironmentDefinitions.SupportedNodeVersion,
             Project = "package.json", Lock = "pnpm-lock.yaml", ProjectSha256 = Digest(project), LockSha256 = Digest(locked)
-        }, "NodeFixture", "1.0.0", "Node fixture", input, "win-x64");
+        }, pluginId, "1.0.0", "Node fixture", input, "win-x64");
         var environment = new NodeMigrationEnvironment(Path.Combine("Node", "Environments", definition.PluginId, definition.Identity), definition);
         return WriteInstalled(Path.Combine(root, "Packages"), environment);
     }

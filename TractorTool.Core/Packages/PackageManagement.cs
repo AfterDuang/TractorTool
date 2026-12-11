@@ -114,13 +114,13 @@ public sealed partial class ExternalPackageService
         {
             EnsureRunning(); e = Find(package);
             RequireSupportedKind(e.Definition.Kind, supportsNativeLibraries);
-            if (e.Phase != PackagePhase.Ready || e.Operation is not null) RequireOwnedFiles(e);
+            if (!e.CanValidateInstalled || e.Operation is not null) RequireOwnedFiles(e);
             _ = DeclaredDownload(package, e.Definition);
             if (e.Operation is not null && e.InstallCancellation is null)
                 throw new InvalidOperationException("此依赖正在清理，请完成后再申请。");
-            if (e.Phase != PackagePhase.Ready) RequireNotRetained(e);
+            if (!e.CanValidateInstalled) RequireNotRetained(e);
             e.Requests++; e.Requested = true;
-            if (e.Phase == PackagePhase.Ready && e.Operation is null) prepare = Task.FromResult(true);
+            if (e.CanValidateInstalled && e.Operation is null) prepare = Task.FromResult(true);
             else prepare = e.Preparation ??= StartPreparation(e, owner);
         }
         Notify();
@@ -222,7 +222,7 @@ public sealed partial class ExternalPackageService
         if (HasConflictingIdentity(key))
             throw new InvalidDataException("依赖标识或版本的大小写与已有记录冲突，请插件作者统一拼写。");
         _entries.TryGetValue(key, out var known);
-        if (known is not null && (known.Phase == PackagePhase.Ready || known.Operation is not null ||
+        if (known is not null && (known.CanValidateInstalled || known.Operation is not null ||
             known.Preparation is not null || known.Requests != 0 || known.Users.Count != 0)) return;
         AppPaths.ValidateId(key.Id); AppPaths.ValidateId(key.Version);
         var definition = known?.Definition ?? DeclaredDownload(key)?.Definition(key);

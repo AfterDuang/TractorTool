@@ -15,6 +15,90 @@ internal static class PythonEnvironmentChecks
         void Test(string name, Func<string, Task> action) => check("Python environments: " + name, () =>
             action(Path.Combine(root, "python-environments-" + Guid.NewGuid().ToString("N"))).GetAwaiter().GetResult());
 
+        foreach (var missing in new[] { false, true })
+        Test("startup isolates a " + (missing ? "missing" : "malformed") + " record while preserving its files", async path =>
+        {
+            var healthy = WriteFixture(path);
+            var damaged = WriteFixture(path, pluginId: "Damaged.Python");
+            var recordPath = Path.Combine(damaged.IdentityDirectory, "environment.json");
+            var originalRecord = File.ReadAllText(recordPath);
+            if (missing) File.Delete(recordPath); else Write(recordPath, "{invalid json");
+            var retained = Directory.GetFiles(damaged.IdentityDirectory, "*", SearchOption.AllDirectories)
+                .ToDictionary(file => file, File.ReadAllBytes);
+            using var handler = new NoNetwork(); using var http = new HttpClient(handler);
+            var runner = new NoProcesses();
+            await using (var service = new PythonEnvironmentService(healthy.PackageRoot, "win-x64", http, runner, new Log(),
+                _ => throw new Exception("Startup isolation queried a source.")))
+            {
+                service.ConfirmInstallAsync = (_, _) => throw new Exception("Startup isolation requested installation.");
+                service.UpdateReferences([healthy.Definition, damaged.Definition], true, "");
+                Require(service.Error.Contains(damaged.IdentityDirectory, StringComparison.Ordinal));
+                Require(service.GetEnvironments().Single().Identity == healthy.Definition.Identity);
+                using (var lease = await service.TryRequestAsync(healthy.Definition, "Fixture.Plugin"))
+                    Require(lease?.PythonPath == Path.Combine(healthy.Generation!, "environment", "Scripts", "python.exe"));
+                await Throws<InvalidOperationException>(() => service.TryRequestAsync(damaged.Definition, "Fixture.Plugin"));
+                await Throws<KeyNotFoundException>(() => service.InstallAsync(damaged.Definition.Identity));
+                await Throws<KeyNotFoundException>(() => service.RemoveAsync(damaged.Definition.Identity));
+                if (missing) Throws<FileNotFoundException>(() => PythonEnvironmentService.ReadMigrationEnvironments(healthy.PackageRoot));
+                else Throws<JsonException>(() => PythonEnvironmentService.ReadMigrationEnvironments(healthy.PackageRoot));
+                service.UpdateReferences([], true, "");
+                Require(service.GetEnvironments().Single().CanRemove);
+                await service.RemoveAsync(healthy.Definition.Identity);
+                Require(!Directory.Exists(healthy.IdentityDirectory) && service.GetEnvironments().Count == 0);
+                Require(retained.Count == Directory.GetFiles(damaged.IdentityDirectory, "*", SearchOption.AllDirectories).Length &&
+                    retained.All(item => File.ReadAllBytes(item.Key).SequenceEqual(item.Value)));
+                Require(handler.Calls == 0 && runner.Calls == 0);
+            }
+            Write(recordPath, originalRecord);
+            await using var reopened = Create(damaged, http, runner);
+            reopened.UpdateReferences([damaged.Definition], true, "");
+            using var recovered = await reopened.TryRequestAsync(damaged.Definition, "Fixture.Plugin");
+            Require(reopened.Error.Length == 0 && recovered is not null && handler.Calls == 0 && runner.Calls == 0);
+        });
+
+        foreach (var fault in new[] { "root-marker", "unknown-root-entry", "unknown-identity-entry", "generation-owner" })
+        Test("startup still blocks the category for " + fault, async path =>
+        {
+            var fixture = WriteFixture(path);
+            var category = Path.Combine(fixture.PackageRoot, "uv");
+            var changed = fault switch
+            {
+                "root-marker" => Path.Combine(category, ".python-packages"),
+                "unknown-root-entry" => Path.Combine(category, "unexpected.txt"),
+                "unknown-identity-entry" => Path.Combine(fixture.IdentityDirectory, "unexpected.txt"),
+                _ => Path.Combine(fixture.Generation!, ".owner")
+            };
+            Write(changed, "preserve unknown content");
+            using var handler = new NoNetwork(); using var http = new HttpClient(handler);
+            var runner = new NoProcesses();
+            await using var service = Create(fixture, http, runner);
+            service.UpdateReferences([fixture.Definition], true, "");
+            service.ConfirmInstallAsync = (_, _) => throw new Exception("Invalid storage requested installation.");
+            Require(service.Error.Length != 0 && service.GetEnvironments().Count == 0 && !service.CanCleanCache);
+            await Throws<InvalidOperationException>(() => service.TryRequestAsync(fixture.Definition, "Fixture.Plugin"));
+            Throws<InvalidDataException>(() => PythonEnvironmentService.ReadMigrationEnvironments(fixture.PackageRoot));
+            Require(File.ReadAllText(changed) == "preserve unknown content" && handler.Calls == 0 && runner.Calls == 0);
+        });
+
+        Test("startup does not downgrade a generation link to an isolated record error", async path =>
+        {
+            var fixture = WriteFixture(path);
+            var outside = Path.Combine(path, "outside");
+            var preserved = Path.Combine(outside, "keep.txt"); Write(preserved, "outside data");
+            var link = Path.Combine(fixture.IdentityDirectory, Guid.NewGuid().ToString("N"));
+            DirectoryLinkFixture.Create(link, outside);
+            using var handler = new NoNetwork(); using var http = new HttpClient(handler);
+            var runner = new NoProcesses();
+            await using var service = Create(fixture, http, runner);
+            service.UpdateReferences([fixture.Definition], true, "");
+            service.ConfirmInstallAsync = (_, _) => throw new Exception("Linked storage requested installation.");
+            Require(service.Error.Length != 0 && service.GetEnvironments().Count == 0);
+            await Throws<InvalidOperationException>(() => service.TryRequestAsync(fixture.Definition, "Fixture.Plugin"));
+            Throws<InvalidDataException>(() => PythonEnvironmentService.ReadMigrationEnvironments(fixture.PackageRoot));
+            Require(new DirectoryInfo(link).LinkTarget is not null && File.ReadAllText(preserved) == "outside data" &&
+                handler.Calls == 0 && runner.Calls == 0);
+        });
+
         Test("installed environment reuses offline with no source or consent access", async path =>
         {
             var fixture = WriteFixture(path);
@@ -353,7 +437,7 @@ internal static class PythonEnvironmentChecks
 
     private sealed record Fixture(string PackageRoot, string IdentityDirectory, string? Generation, PythonEnvironmentDefinition Definition);
 
-    private static Fixture WriteFixture(string path, bool ready = true)
+    private static Fixture WriteFixture(string path, bool ready = true, string pluginId = "Fixture.Python")
     {
         var inputs = Path.Combine(path, "inputs");
         const string project = "[project]\nname = \"fixture\"\nversion = \"1.0.0\"\n";
@@ -363,7 +447,7 @@ internal static class PythonEnvironmentChecks
         {
             Id = "worker", PythonVersion = PythonEnvironmentDefinitions.SupportedPythonVersion,
             Project = "pyproject.toml", Lock = "uv.lock", ProjectSha256 = Digest(project), LockSha256 = Digest(locked)
-        }, "Fixture.Python", "1.0.0", "Python 夹具", inputs, "win-x64");
+        }, pluginId, "1.0.0", "Python 夹具", inputs, "win-x64");
         var packages = Path.Combine(path, "Packages"); var category = Path.Combine(packages, "uv");
         Write(Path.Combine(category, ".python-packages"), "TractorTool.PythonPackages.v1");
         var identity = Path.Combine(category, "Environments", definition.PluginId, definition.Identity);

@@ -1,24 +1,16 @@
 # TractorTool 开发上下文
 
-更新日期：2026-11-28。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
+更新日期：2026-12-12。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
 
 ## 1. 当前工作
 
-**当前产品版本为 2.0.0，正式 Release 已公开。** E161 及此前外部依赖扩展已合入 `main` 并推送；经用户确认，`v2.0.0` 更新到修复提交 `aa3aeb4`，检查、打包和发布均通过，10 个附件已上传，GitHub Latest 为本版。发布范围见 [E162](PROJECT_HISTORY.md#evidence-release-200)，实际结果见 [E163](PROJECT_HISTORY.md#evidence-release-200-check-fix)。插件版本、SDK API 和共享程序集绑定身份不变。
+**当前为 E164 宿主审查修复，基于 `main / cc5f895`，随本次本地提交保存，未推送。** 三项实现为系统会话退出、工具/DLL 暂态读取后的完整重验、Python/Node 单个坏记录隔离。退出协调移入 `App.Shutdown.cs`，Windows 消息归平台适配器；公开契约、插件声明和持久格式不变。
 
-**最新验证**：首次 CI 失败来自原生归档收据篡改用例的异常类型断言。修正后，本地 Core 424/424、离屏集成 111/111；远端标签运行分别为 423/423、111/111，两处均确认 235 个宿主文件哈希不变。生产代码与 CI 门禁未调整，已完成子代理复核；真实 UI 与硬件专项验收不由本次发布代替。
+**验证与授权**：构建和同模型子代理静态复核已完成，自动检查及真实运行待验；状态只记在[开发台账](DEVELOPMENT.md#current-status)，详细证据见 [E164](PROJECT_HISTORY.md#evidence-host-shutdown-validation-isolation)。文档及 AGENTS 已整理，用户已授权本地提交；本次未新增构建或运行验证，后续运行检查需新的测试指示，推送另按用户授权执行。
 
-2.0.0 纳入 DLL、uv/Python、pnpm/Node、上游归档安装和插件历史版本清理。当前 Contracts API 1.11 / UI API 1.6，Avalonia 12.1.6；旧接口和收据兼容边界见[插件规范](PLUGIN_DEVELOPMENT.md)。[1.1.0](PROJECT_HISTORY.md#evidence-release-110) 为不含上述扩展的历史分发。
+产品版本仍为 **2.0.0**，已发布标签和附件不变；当前 Contracts API 1.11 / UI API 1.6、Avalonia 12.1.6。正式发布结果见 [E163](PROJECT_HISTORY.md#evidence-release-200-check-fix)，不覆盖 E164 修复；兼容边界见[插件规范](PLUGIN_DEVELOPMENT.md)。
 
-Packages 按工具、DLL、Python、Node 分类，来源默认 GitHub/PyPI/npm，可添加公开兼容来源和 HTTPS 目录。安装类型与来源分开；多来源不自动回退，已装依赖可校验后离线复用。框架不维护自有运行库发布包；[AB 审片](DEVELOPMENT.md#media-compare) 已使用官方归档，具体插件资料留在插件文档。
-
-**接续重点**：由用户在原有安装/调试目录按当前源码构建，验证历史版本预览、取消、重启清理和手动删除后的记录释放；再检查 Packages 无引用清理及相同诊断行去重。隔离构建目录只保存编译证据，不作为原安装现场的验收启动入口。跨插件版本复用语言环境不在本轮范围；已有 Python/Node 测试包接口不变。[A04/A30–A33](DEVELOPMENT.md#acceptance) 其余专项继续待验。
-
-2.0.0 宿主版本元数据已核对；E163 所需构建均 0 警告/0 错误，GPT‑6.2‑SOL/high 静态复核无阻断。此前仅编译的 E159–E161 检查已纳入本次完整回归；此前 E161 的 NU1900 只属于当时构建。真实验收由用户负责，未启动真实主窗口或操作应用数据。
-
-此前清理时读取旧清单的 `FileNotFoundException` 已在 E161 修正，引用不完整时仍保留清理保护；增强用例已随 E163 完整回归通过。
-
-用户最新确认 Ctrl+F5 启动后进程列表不再显示“已挂起”。现场对照指向调试启动相关状态，本轮不修改进程或窗口逻辑；该反馈不替代历史清理和依赖维护的专项验收。
+**接续重点**：E164 的真实系统退出、暂态读锁与坏记录场景见[下一步](DEVELOPMENT.md#next)。系统回调限时等待不能抢占同步卡死；坏记录保留，恢复后重启再读，迁移仍严格拒绝。历史清理及其他专项待验项保留在[验收台账](DEVELOPMENT.md#acceptance)，跨插件版本共享环境不在本轮范围。
 
 ## 2. 接续时必须保留
 
@@ -32,6 +24,7 @@ Packages 按工具、DLL、Python、Node 分类，来源默认 GitHub/PyPI/npm�
 
 | 工作 | 入口 |
 | --- | --- |
+| 显式退出与系统会话 | [App.Shutdown](../TractorTool/App.Shutdown.cs)、[WindowsSessionShutdown](../TractorTool/Platform/WindowsSessionShutdown.cs)、[消息回归](../tests/TractorTool.IntegrationChecks/WindowsSessionShutdownChecks.cs) |
 | 数据迁移与默认初始化 | [AppPaths](../TractorTool.Core/Storage/AppPaths.cs)、[DataDirectories](../TractorTool.Core/Storage/DataDirectories.cs)、[DataRootMigration](../TractorTool.Core/Storage/DataRootMigration.cs)、[PluginManager](../TractorTool.Core/Plugins/PluginManager.cs)、[启动组装](../TractorTool/App.axaml.cs) |
 | 进程清理与回归 | [WindowsProcessSession](../TractorTool/Platform/WindowsProcessSession.cs)、[ProcessRunner](../TractorTool.Core/Processes/ProcessRunner.cs)、[ProcessChecks](../tests/TractorTool.Checks/ProcessChecks.cs) |
 | 独立打包 | [Build-Plugin](../scripts/Build-Plugin.ps1)、[Verify-PluginHost](../scripts/Verify-PluginHost.ps1)、[脚本边界](../scripts/README.md) |

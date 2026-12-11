@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using CommunityToolkit.Mvvm.Input;
 using TractorTool;
@@ -10,6 +11,7 @@ using TractorTool.Core.Storage;
 using TractorTool.Core.Tasks;
 using TractorTool.UI;
 using TractorTool.ViewModels;
+using TractorTool.Views;
 
 internal static class HostFailureChecks
 {
@@ -263,6 +265,87 @@ internal static class HostFailureChecks
             finally { vm.Dispose(); pump(host.DisposeAsync().AsTask()); pump(tasks.BeginShutdownAsync()); }
         });
 
+        check("System exit joins an explicit exit already draining services including synchronous reentry", () =>
+        {
+            var (_, log, host, vm) = Create(output);
+            var migration = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            typeof(DataMigrationViewModel).GetField("_operation", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(vm.Settings.Migration, migration.Task);
+            var desktop = DispatchProxy.Create<IClassicDesktopStyleApplicationLifetime, LifetimeProbe>();
+            var lifetime = (LifetimeProbe)(object)desktop;
+            var app = (App)RuntimeHelpers.GetUninitializedObject(typeof(App));
+            Set(app, "_vm", vm); Set(app, "_plugins", host); Set(app, "_log", log);
+            Set(app, "_desktop", desktop); Set(app, "_ready", true);
+            Task? reentrant = null;
+            vm.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(vm.CurrentPage) && vm.CurrentPage is null)
+                    reentrant = Invoke(app, "EndWindowsSession");
+            };
+            Task first = Task.CompletedTask, system = Task.CompletedTask, repeated = Task.CompletedTask;
+            try
+            {
+                first = Invoke(app, "ExitCoreAsync", false);
+                system = Invoke(app, "EndWindowsSession");
+                repeated = Invoke(app, "ExitCoreAsync", true);
+                Require(reentrant is not null && ReferenceEquals(reentrant, system) &&
+                    !first.IsCompleted && !system.IsCompleted && !repeated.IsCompleted && lifetime.Shutdowns == 0,
+                    "Every exit path must wait for the published cleanup task, including reentry before cleanup returns.");
+                migration.SetResult();
+                pump(Task.WhenAll(first, system, repeated));
+                Require(lifetime.Shutdowns == 1 && lifetime.ExitCode == 0,
+                    "Finishing shared cleanup must close the desktop lifetime once.");
+                Require(Invoke(app, "EndWindowsSession").IsCompletedSuccessfully && lifetime.Shutdowns == 1);
+            }
+            finally
+            {
+                migration.TrySetResult();
+                pump(Task.WhenAll(first, system, repeated));
+                vm.Dispose(); pump(host.DisposeAsync().AsTask());
+            }
+        });
+
+        foreach (var throwOnCancel in new[] { false, true })
+        check($"System exit cancels startup and waits for its operation{(throwOnCancel ? " despite a throwing cancellation observer" : "")}", () =>
+        {
+            using var cancellation = new CancellationTokenSource();
+            using var observer = cancellation.Token.Register(() =>
+            {
+                if (throwOnCancel) throw new InvalidOperationException("fixture startup cancellation failure");
+            });
+            var startup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            // The test process has the headless backend; this window is never shown or given a desktop lifetime.
+            var window = new MainWindow();
+            var desktop = DispatchProxy.Create<IClassicDesktopStyleApplicationLifetime, LifetimeProbe>();
+            var lifetime = (LifetimeProbe)(object)desktop;
+            lifetime.MainWindow = window;
+            var app = (App)RuntimeHelpers.GetUninitializedObject(typeof(App));
+            Set(app, "_startup", cancellation); Set(app, "_startupOperation", startup.Task); Set(app, "_desktop", desktop);
+            Task operation = Task.CompletedTask;
+            try
+            {
+                operation = Invoke(app, "EndWindowsSession");
+                Require(cancellation.IsCancellationRequested && !window.IsEnabled && !operation.IsCompleted && lifetime.Shutdowns == 0,
+                    "System exit must cancel startup, disable interaction and await startup's own cleanup before returning.");
+                startup.SetResult();
+                if (throwOnCancel)
+                {
+                    try { pump(operation); }
+                    catch (AggregateException) { }
+                    Require(operation.Exception?.Flatten().InnerExceptions.Any(ex => ex.Message == "fixture startup cancellation failure") == true,
+                        "The cancellation failure must remain observable after startup cleanup completes.");
+                }
+                else pump(operation);
+                Require(lifetime.Shutdowns == 0, "The startup coordinator retains ownership of finishing its desktop lifetime.");
+            }
+            finally
+            {
+                startup.TrySetResult();
+                try { pump(operation); } catch (AggregateException) { }
+                window.Close();
+            }
+        });
+
         check("Settings notification failure still waits for active settings and migration writes", () =>
         {
             using var started = new ManualResetEventSlim();
@@ -383,6 +466,7 @@ public class LifetimeProbe : DispatchProxy
 {
     public int Shutdowns { get; private set; }
     public int ExitCode { get; private set; }
+    public Window? MainWindow { get; set; }
     protected override object? Invoke(MethodInfo? method, object?[]? arguments)
     {
         if (method!.Name == nameof(IClassicDesktopStyleApplicationLifetime.Shutdown))
@@ -391,7 +475,7 @@ public class LifetimeProbe : DispatchProxy
             ExitCode = (int)arguments![0]!;
             return null;
         }
-        if (method.Name == "get_MainWindow") return null;
+        if (method.Name == "get_MainWindow") return MainWindow;
         throw new NotSupportedException(method.Name);
     }
 }

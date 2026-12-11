@@ -257,6 +257,40 @@ internal static class NativeArchiveChecks
                 "Re-adding the exact origin must allow a confirmed repair from the saved recipe.");
         });
 
+        foreach (var relative in new[] { "receipt.json", ".package-files.json", "bin/runtime.dll", "data/runtime.dat" })
+        if (OperatingSystem.IsWindows()) Test("a retained runtime retries a temporary read failure offline: " + relative, async path =>
+        {
+            var fixture = new Fixture(https: true); using var http = new HttpClient(fixture);
+            await using var service = Create(path, http, fixture.Recipe);
+            service.AddSource("Fixture upstream", fixture.Recipe.Source, DependencySourceKind.Https);
+            using var scope = Scope(service);
+            string directory;
+            using (var lease = await scope.TryRequestAsync(Key))
+            {
+                directory = lease!.Directory;
+                lease.RetainUntilProcessExit();
+            }
+            service.UpdateReferences(new([], true));
+            service.RemoveSource(service.GetSources().Single(s => s.Kind == DependencySourceKind.Https));
+            fixture.Offline = true;
+            service.ConfirmInstallAsync = (_, _) => throw new Exception("A retained installation must never request repair consent.");
+            using (var held = new FileStream(Path.Combine(directory, relative), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                await Throws<IOException>(() => scope.AcquireAsync(Key));
+            Require(service.GetStatus(Key) is { Phase: PackagePhase.Failed, Users.Count: 0 },
+                "A temporary read failure must release the lease reservation without releasing process retention.");
+            using (var lease = await scope.TryRequestAsync(Key))
+                Require(lease?.Directory == directory && service.GetStatus(Key).Phase == PackagePhase.Ready,
+                    "A retained runtime must be fully revalidated after the read lock is released, without its source.");
+            Require(service.GetStatus(Key).RetainedBy.SequenceEqual(new[] { "Native.Plugin" }) && fixture.Requests.Count == 2,
+                "Read retries must preserve process retention and perform no network requests.");
+            await Throws<InvalidOperationException>(() => service.RemoveAsync(Key));
+            File.WriteAllText(Resource(directory), "changed!");
+            await Throws<InvalidDataException>(() => scope.TryRequestAsync(Key));
+            await Throws<InvalidOperationException>(() => scope.TryRequestAsync(Key));
+            Require(service.GetStatus(Key).Phase == PackagePhase.Failed && fixture.Requests.Count == 2,
+                "Confirmed damage must revoke read retry eligibility while retaining the DLL against repair or removal.");
+        });
+
         Test("source policy is checked again after the installation prompt", async path =>
         {
             var fixture = new Fixture(https: true); using var http = new HttpClient(fixture);

@@ -87,7 +87,9 @@ internal static class NativePackageIntegrity
         if (!IsHash(manifestHash)) throw new InvalidDataException("运行库文件清单摘要无效。");
         var path = PackageFiles.SafePath(directory, ManifestFileName);
         var file = new FileInfo(path);
-        if (!file.Exists || file.Length is <= 0 or > MaxManifestBytes)
+        var attributes = file.Attributes;
+        if (attributes == (FileAttributes)(-1) || (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 ||
+            file.Length is <= 0 or > MaxManifestBytes)
             throw new InvalidDataException("运行库文件清单缺失或过大，请修复依赖。");
     }
 

@@ -46,6 +46,37 @@ internal partial class EnvironmentStorage<TDefinition, TPolicy>
     internal static string IdentityDirectory(string root, TDefinition definition) =>
         PackageFiles.SafePath(root, $"Environments/{definition.PluginId}/{definition.Identity}");
 
+    // Validate the shared layout before reading records, so an unknown directory or link
+    // cannot be mistaken for an isolated bad installation record.
+    internal static IReadOnlyList<string> ReadIdentityDirectories(string root, CancellationToken token = default)
+    {
+        if (!IsOwnedRoot(root)) return [];
+        foreach (var entry in Directory.EnumerateFileSystemEntries(root))
+        {
+            token.ThrowIfCancellationRequested();
+            PackageFiles.CheckPath(entry);
+            if (Path.GetFileName(entry) == RootMarker && File.Exists(entry)) continue;
+            if (Path.GetFileName(entry) == "Environments" && Directory.Exists(entry)) continue;
+            throw new InvalidDataException("依赖分类目录包含未知内容，未扩大迁移或清理范围。");
+        }
+        List<string> result = [];
+        var environments = Path.Combine(root, "Environments");
+        if (!Directory.Exists(environments)) return result;
+        foreach (var plugin in Directory.EnumerateFileSystemEntries(environments))
+        {
+            PackageFiles.CheckPath(plugin); AppPaths.ValidateId(Path.GetFileName(plugin));
+            if (!Directory.Exists(plugin)) throw new InvalidDataException("依赖插件环境目录格式无效。");
+            foreach (var directory in Directory.EnumerateFileSystemEntries(plugin))
+            {
+                token.ThrowIfCancellationRequested();
+                CheckIdentityDirectory(directory);
+                result.Add(directory);
+                if (result.Count > 1024) throw new InvalidDataException("依赖环境数量超过限制。");
+            }
+        }
+        return result;
+    }
+
     internal static void EnsureIdentity(string directory, TDefinition definition)
     {
         PackageFiles.CheckPath(directory);
@@ -89,16 +120,25 @@ internal partial class EnvironmentStorage<TDefinition, TPolicy>
 
     internal static void CheckIdentity(string directory, TDefinition definition)
     {
+        CheckIdentityDirectory(directory);
+        if (Path.GetFileName(directory) != definition.Identity || Path.GetFileName(Path.GetDirectoryName(directory)) != definition.PluginId)
+            throw new InvalidDataException("依赖环境记录与目录归属不一致，保留文件。");
+    }
+
+    internal static void CheckIdentityDirectory(string directory)
+    {
         PackageFiles.CheckPath(directory);
+        var identity = Path.GetFileName(directory);
+        if (!Directory.Exists(directory) || !EnvironmentPolicy.IsHash(identity))
+            throw new InvalidDataException("依赖环境目录标识无效。");
         var owner = Path.Combine(directory, OwnerFile); PackageFiles.CheckPath(owner);
-        if (!File.Exists(owner) || new FileInfo(owner).Length > 256 || File.ReadAllText(owner) != EnvironmentOwner + definition.Identity ||
-            Path.GetFileName(directory) != definition.Identity || Path.GetFileName(Path.GetDirectoryName(directory)) != definition.PluginId)
+        if (!File.Exists(owner) || new FileInfo(owner).Length > 256 || File.ReadAllText(owner) != EnvironmentOwner + identity)
             throw new InvalidDataException("无法确认依赖环境目录归属，保留文件。");
         foreach (var child in Directory.EnumerateFileSystemEntries(directory))
         {
             PackageFiles.CheckPath(child);
             var name = Path.GetFileName(child);
-            if (Directory.Exists(child)) CheckGeneration(child, definition.Identity);
+            if (Directory.Exists(child)) CheckGeneration(child, identity);
             else if (name is not (OwnerFile or RecordName or RecordName + ".bak" or RecordTemp) && !IsGenerationManifest(name))
                 throw new InvalidDataException("依赖环境目录含未知内容，暂停维护。");
         }

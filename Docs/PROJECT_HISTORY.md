@@ -14,6 +14,7 @@
 
 | 阶段 | 记录 |
 | --- | --- |
+| 宿主审查修复 | [E164 · 系统会话退出、依赖完整重验与坏环境隔离（2026-12-12）](#evidence-host-shutdown-validation-isolation) |
 | 2.0.0 发布检查修正 | [E163 · 原生归档异常断言与完整回归（2026-11-28）](#evidence-release-200-check-fix) |
 | 2.0.0 版本发布 | [E162 · 产品定版与标签发布（2026-11-28）](#evidence-release-200) |
 | 插件历史版本清理 | [E161 · 重启清理、手删旧版恢复与提示去重（2026-11-28）](#evidence-plugin-history-cleanup) |
@@ -201,6 +202,34 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 证据目录为 `artifacts/e119-video-icon`。首次构建因 Tee-Object 的相对日志路径随脚本 Push-Location 改变而未完成打包；改用绝对日志路径、另一个新输出目录后，Build-Plugin.ps1 引用 E117 发布 SDK 独立构建成功，build.log 记录 0 警告/0 错误。交付 `package/TractorTool.VideoExport-0.5.7.zip`；static-checks.json 核对 ZIP 11 文件、根清单、资源/许可、SHA256 和无共享 DLL 副本，380 个 SDK 原文件哈希未变。ZIP SHA256 为 `0C2BD634BF8DCF8F8AE6CFDA3A29C1174707C4A3501BE187B424C02B81B53036`。
 
 已查看 icon-preview.png 的浅深背景 24/32 像素素材，轮廓可辨且无裁切；未运行应用、检查程序、媒体处理或 UI 自动化，未安装更新/改用户数据/重建整包。真实导航与设置图标仍由用户确认；保留剪贴板插件和 IDE 并行修改。
+
+<a id="evidence-host-shutdown-validation-isolation"></a>
+
+## E164：宿主系统退出、依赖完整重验与坏环境隔离（2026-12-12）
+
+基线 `main / cc5f895`。用户授权修复三项宿主审查问题，要求精简、评估文件职责、子代理 Review 后同步文档。实现与文档整理完成后，用户授权随本次本地提交保存，未推送；产品版本、Contracts/UI API、插件声明和持久记录格式不变。他人工作区的 `FolderHistoryRestore.cs` 未改动或纳入提交。
+
+### 实现与职责
+
+- **系统退出**：Avalonia 12.1.6 的平台隐藏窗口在 `WM_QUERYENDSESSION` 触发生命周期退出，而原宿主取消该请求并启动异步退出；查询取消与实际结束没有分开。改用局部 Windows 适配器，在业务启动前枚举 UI 线程已有非子窗口并安装同线程 subclass，查询只返回同意，确认结束会话才复用已有清理，取消结束不停止服务。实际结束结果仍转发原过程；原生回调对异步工作最多等待 4 秒并继续处理 UI 调度，重复通知不重复启动。显式退出仍有活动任务确认和原有 10 秒等待。`App.Shutdown.cs` 只承接 App 自身退出职责，无新生命周期接口或通用服务。
+- **依赖重验**：工具/DLL 租约读验遇到暂态 I/O 或访问拒绝，保留内存重验资格；后续仍完整读取收据、入口哈希及原生完整清单。真实损坏撤销资格，并发迟到成功或暂态错误不能覆盖损坏结论。取消保留重验资格；已保留到进程退出的 DLL 可读验但仍不可重装/删除。移除来源不影响离线读验，真实下载修复仍核对来源。
+- **坏环境隔离**：共享存储层复用具体目录枚举，先验证结构及归属，再按身份读一次记录。坏 Python/Node 记录保留原目录和诊断，不进入可安装/清理条目；健康环境可离线使用及独立清理。结构污染继续阻断整个分类，迁移仍要求全部记录可读。没有新建扫描框架或坏记录自动修复入口。
+
+入口选择核对了 [Avalonia 12.1.6 Win32Platform](https://raw.githubusercontent.com/AvaloniaUI/Avalonia/12.1.6/src/Windows/Avalonia.Win32/Win32Platform.cs)、[桌面生命周期](https://raw.githubusercontent.com/AvaloniaUI/Avalonia/12.1.6/src/Avalonia.Controls/ApplicationLifetimes/ClassicDesktopStyleApplicationLifetime.cs)，以及 Windows 的 [EnumThreadWindows](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumthreadwindows)、[SetWindowSubclass](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/nf-commctrl-setwindowsubclass)、[WM_ENDSESSION](https://learn.microsoft.com/en-us/windows/win32/shutdown/wm-endsession) 文档。未使用框架私有成员、类名匹配或自编译包。异步等待期限不能抢占可信插件的同步卡死，不能声称系统退出一定在 4 秒内完成。
+
+### 验证与 Review
+
+以下命令只编译，不执行检查程序；三项均成功，0 警告/0 错误：
+
+```powershell
+dotnet build TractorTool/TractorTool.csproj --no-restore -m:1 -nr:false -p:UseSharedCompilation=false
+dotnet build tests/TractorTool.Checks/TractorTool.Checks.csproj --no-restore -m:1 -nr:false -p:UseSharedCompilation=false
+dotnet build tests/TractorTool.IntegrationChecks/TractorTool.IntegrationChecks.csproj --no-restore -m:1 -nr:false -p:UseSharedCompilation=false
+```
+
+新增 20 项 Core 检查覆盖工具/DLL 读取占用、取消、后续损坏及并发结果、Python/Node 缺失或坏 JSON 记录的隔离/恢复、健康环境维护、结构和链接保护；6 项集成检查覆盖隐藏窗口/主窗口查询与注销位、取消/实际结束、重复通知、异步等待/超时/解绑，以及退出共享任务、重入和启动取消故障。检查源码已编译，**未运行**。
+
+三名完整会话分叉子代理沿用主会话模型和思考等级：系统退出实现由非作者独立复核，两个依赖修改交叉 Review。已按 Review 补齐启动取消异常后仍等待，以及 `WM_ENDSESSION` 向原窗口过程转发；最终静态复核未发现阻断问题。真实 Windows 关机、注销、托盘及在途任务尚未验收；未启动应用、修改真实数据或运行系统关机命令。E163 的旧运行结果不覆盖本轮，后续验收以开发台账为准。
 
 <a id="evidence-release-200-check-fix"></a>
 

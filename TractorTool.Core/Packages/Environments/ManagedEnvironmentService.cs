@@ -36,10 +36,11 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
     private bool _referencesComplete;
     private string _referenceError = $"正在读取 {Policy.Name} 环境引用。";
     private string _storageError = "";
+    private readonly Dictionary<string, string> _recordErrors = new(StringComparer.OrdinalIgnoreCase);
     private Task? _shutdown;
     public event Action? Changed;
     public Func<EnvironmentInstallPrompt<TDefinition>, CancellationToken, Task<bool>>? ConfirmInstallAsync { get; set; }
-    public string Error { get { lock (_gate) return string.Join("\n", new[] { _storageError, _referenceError }.Where(v => v.Length != 0)); } }
+    public string Error { get { lock (_gate) return string.Join("\n", new[] { _storageError, _referenceError }.Concat(_recordErrors.Values).Where(v => v.Length != 0)); } }
 
     public ManagedEnvironmentService(string packageRoot, string rid, IProcessRunner processes,
         IAppLog log, Func<string, bool> sourceAllowed,
@@ -52,19 +53,29 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
         RecoverRemovedIdentities(_root, _log);
         try
         {
-            foreach (var item in ReadMigrationEnvironments(packageRoot))
+            foreach (var directory in ReadIdentityDirectories(_root))
             {
-                var directory = Path.Combine(packageRoot, item.RelativeDirectory);
-                var record = Read(directory);
-                var e = new Entry(item.Definition, directory) { Record = record };
+                EnvironmentRecord record;
+                try { record = Read(directory); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException or ArgumentException)
+                {
+                    // Structural faults still stop the category; a damaged record only blocks its own identity.
+                    CheckIdentityDirectory(directory);
+                    var error = $"{Policy.Name} 环境记录不可用，已保留该环境；请恢复记录后重新启动：{directory}。{ex.Message}";
+                    _recordErrors.Add(directory, error);
+                    _log.Write(AppLogLevel.Warning, "Packages", error, ex);
+                    continue;
+                }
+                var e = new Entry(record.Definition!, directory) { Record = record };
                 e.Phase = record.Generation is not null && Same(record.InstalledRoot, Path.Combine(directory, record.Generation))
                     ? PackagePhase.Ready : PackagePhase.Failed;
                 if (e.Phase != PackagePhase.Ready) e.Error = "依赖环境未完成，或位置变化后尚未重建。";
-                _entries.Add(item.Definition.Identity, e);
+                _entries.Add(record.Definition!.Identity, e);
             }
         }
         catch (Exception ex)
         {
+            _entries.Clear(); _recordErrors.Clear();
             _storageError = $"{Policy.Name} 环境记录不可用，已保留文件并暂停维护：" + ex.Message;
             _log.Write(AppLogLevel.Warning, "Packages", _storageError, ex);
         }
@@ -115,6 +126,9 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
             {
                 EnsureRunning();
                 if (definition.Rid != _rid) throw new NotSupportedException("依赖环境平台不匹配。");
+                RequireStorage();
+                if (_recordErrors.TryGetValue(IdentityDirectory(_root, definition), out var error))
+                    throw new InvalidOperationException(error);
                 if (!_entries.TryGetValue(definition.Identity, out e!))
                     _entries.Add(definition.Identity, e = new(definition, IdentityDirectory(_root, definition)));
                 retiring = e.PreparationCancellation?.IsCancellationRequested == true ? e.Preparation : null;
