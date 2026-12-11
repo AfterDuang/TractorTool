@@ -28,7 +28,13 @@ internal static class DirectoryLinkFixture
         display.CopyTo(buffer, 16 + substitute.Length + 2);
 
         Directory.CreateDirectory(link);
-        using var handle = CreateFile(link, 0x40000000, 0, 0, 3, 0x02200000, 0);
+        // Unlike managed directory APIs, this native call needs an extended path independently of machine policy.
+        var nativeLink = Path.GetFullPath(link);
+        if (!nativeLink.StartsWith(@"\\?\", StringComparison.Ordinal))
+            nativeLink = nativeLink.StartsWith(@"\\", StringComparison.Ordinal)
+                ? @"\\?\UNC\" + nativeLink[2..]
+                : @"\\?\" + nativeLink;
+        using var handle = CreateFile(nativeLink, 0x40000000, 0, 0, 3, 0x02200000, 0);
         if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
         if (!DeviceIoControl(handle, 0x000900A4, buffer, buffer.Length, 0, 0, out _, 0))
             throw new Win32Exception(Marshal.GetLastWin32Error());

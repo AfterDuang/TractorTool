@@ -264,6 +264,7 @@ Check("Shutdown keeps icons alive until the window closes and records plugin cle
     Assert(log.ReadRecent().Contains("StopAsync") && log.ReadRecent().Contains("DisposeAsync"));
     Assert(log.Snapshot().Entries.Any(e => e.Source == "Test.Independent" && e.Message == "常驻服务已结束。"));
 });
+HostFailureChecks.RunStartupShutdown(Check, Pump, window);
 NavigationChecks.Run(Check, output, window);
 window.Close();
 

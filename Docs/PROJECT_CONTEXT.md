@@ -4,13 +4,13 @@
 
 ## 1. 当前工作
 
-**当前为 E164 宿主审查修复，基于 `main / cc5f895`，随本次本地提交保存，未推送。** 三项实现为系统会话退出、工具/DLL 暂态读取后的完整重验、Python/Node 单个坏记录隔离。退出协调移入 `App.Shutdown.cs`，Windows 消息归平台适配器；公开契约、插件声明和持久格式不变。
+**当前为 E165 CI 检查夹具修正，基于已推送的 `main / 909c62c`，尚未提交。** E164 宿主三项修复已提交；本轮只处理 Windows junction 夹具的原生长路径和离屏启动退出检查的窗口复用。宿主生产代码、公开契约、插件声明及持久格式均不变。
 
-**验证与授权**：构建和同模型子代理静态复核已完成，自动检查及真实运行待验；状态只记在[开发台账](DEVELOPMENT.md#current-status)，详细证据见 [E164](PROJECT_HISTORY.md#evidence-host-shutdown-validation-isolation)。文档及 AGENTS 已整理，用户已授权本地提交；本次未新增构建或运行验证，后续运行检查需新的测试指示，推送另按用户授权执行。
+**验证与授权**：用户允许本轮隔离自动回归，同一发布验证脚本已通过，GPT‑6.2‑SOL/high 子代理静态复核无阻断；结果统一见[开发台账](DEVELOPMENT.md#current-status)，失败与复验过程见 [E165](PROJECT_HISTORY.md#evidence-ci-fixture-path-window)。未运行真实主窗口或修改应用数据。提交与推送待后续授权，远端修复结果尚未验证。
 
 产品版本仍为 **2.0.0**，已发布标签和附件不变；当前 Contracts API 1.11 / UI API 1.6、Avalonia 12.1.6。正式发布结果见 [E163](PROJECT_HISTORY.md#evidence-release-200-check-fix)，不覆盖 E164 修复；兼容边界见[插件规范](PLUGIN_DEVELOPMENT.md)。
 
-**接续重点**：E164 的真实系统退出、暂态读锁与坏记录场景见[下一步](DEVELOPMENT.md#next)。系统回调限时等待不能抢占同步卡死；坏记录保留，恢复后重启再读，迁移仍严格拒绝。历史清理及其他专项待验项保留在[验收台账](DEVELOPMENT.md#acceptance)，跨插件版本共享环境不在本轮范围。
+**接续重点**：先按授权提交修正并核对远端门禁；E164 真实系统退出等专项见[下一步](DEVELOPMENT.md#next)。系统回调限时等待不能抢占同步卡死；坏记录保留，恢复后重启再读，迁移仍严格拒绝。历史清理及其他专项待验项保留在[验收台账](DEVELOPMENT.md#acceptance)，跨插件版本共享环境不在本轮范围。
 
 ## 2. 接续时必须保留
 

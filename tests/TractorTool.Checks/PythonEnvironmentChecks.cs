@@ -82,10 +82,13 @@ internal static class PythonEnvironmentChecks
 
         Test("startup does not downgrade a generation link to an isolated record error", async path =>
         {
+            // Exercise long native paths even when the local temporary root is shorter than the CI runner's.
+            if (OperatingSystem.IsWindows()) path = Path.Combine(path, new string('p', 96));
             var fixture = WriteFixture(path);
             var outside = Path.Combine(path, "outside");
             var preserved = Path.Combine(outside, "keep.txt"); Write(preserved, "outside data");
             var link = Path.Combine(fixture.IdentityDirectory, Guid.NewGuid().ToString("N"));
+            if (OperatingSystem.IsWindows()) Require(link.Length > 260);
             DirectoryLinkFixture.Create(link, outside);
             using var handler = new NoNetwork(); using var http = new HttpClient(handler);
             var runner = new NoProcesses();

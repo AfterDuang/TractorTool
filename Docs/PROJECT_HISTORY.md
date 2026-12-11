@@ -14,6 +14,7 @@
 
 | 阶段 | 记录 |
 | --- | --- |
+| CI 检查夹具修正 | [E165 · 原生长路径、离屏窗口复用与完整回归（2026-12-12）](#evidence-ci-fixture-path-window) |
 | 宿主审查修复 | [E164 · 系统会话退出、依赖完整重验与坏环境隔离（2026-12-12）](#evidence-host-shutdown-validation-isolation) |
 | 2.0.0 发布检查修正 | [E163 · 原生归档异常断言与完整回归（2026-11-28）](#evidence-release-200-check-fix) |
 | 2.0.0 版本发布 | [E162 · 产品定版与标签发布（2026-11-28）](#evidence-release-200) |
@@ -202,6 +203,26 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 证据目录为 `artifacts/e119-video-icon`。首次构建因 Tee-Object 的相对日志路径随脚本 Push-Location 改变而未完成打包；改用绝对日志路径、另一个新输出目录后，Build-Plugin.ps1 引用 E117 发布 SDK 独立构建成功，build.log 记录 0 警告/0 错误。交付 `package/TractorTool.VideoExport-0.5.7.zip`；static-checks.json 核对 ZIP 11 文件、根清单、资源/许可、SHA256 和无共享 DLL 副本，380 个 SDK 原文件哈希未变。ZIP SHA256 为 `0C2BD634BF8DCF8F8AE6CFDA3A29C1174707C4A3501BE187B424C02B81B53036`。
 
 已查看 icon-preview.png 的浅深背景 24/32 像素素材，轮廓可辨且无裁切；未运行应用、检查程序、媒体处理或 UI 自动化，未安装更新/改用户数据/重建整包。真实导航与设置图标仍由用户确认；保留剪贴板插件和 IDE 并行修改。
+
+<a id="evidence-ci-fixture-path-window"></a>
+
+## E165：CI 长路径与离屏窗口夹具修正（2026-12-12）
+
+用户反馈 `909c62c` 推送后检查失败。[Actions 48837754857](https://github.com/AfterDuang/TractorTool/actions/runs/48837754857) 的 checks 日志为 Core 442 通过/1 失败；`Verify-PluginHost.ps1:9` 只是汇总退出码，集成、打包和发布均未继续。
+
+唯一远端失败是 Python 代次目录链接检查。CI 临时根与环境身份组合后，junction 路径为 282 字符；托管 `Directory.CreateDirectory` 成功，夹具却向原生 `CreateFileW` 传入未扩展路径，在创建重解析点及业务断言之前返回错误 3。按 [Microsoft CreateFileW 文档](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)，仅在原生调用边界使用扩展绝对路径，正确保留已有前缀并转换 UNC。现有用例在 Windows 明确构造超过 260 字符的链接，继续验证分类拒绝、迁移拒绝和外部文件保留；没有缩短测试路径、跳过用例或放宽生产保护。
+
+运行完整脚本后又暴露 E164 两项此前仅编译的启动退出检查：在 headless 进程重新构造 `MainWindow`，FluentAvalonia 按相同虚拟 HWND 重复登记，尚未进入退出断言。改为复用套件现有存活窗口，在交互检查后、原导航关闭检查前执行；每项先断言窗口可见且启用，finally 排空操作并恢复界面状态。正常取消、取消回调抛错及原关闭绑定日志断言均保留，不修改生产窗口或第三方静态表。
+
+用户授权本轮隔离自动回归；使用 `scripts/Verify-PluginHost.ps1`，未打开真实主窗口、不接触应用数据：
+
+| 轮次 | 结果与证据 |
+| --- | --- |
+| 沙箱执行 | Core 425/19；19 项均在原生设置 junction 时被沙箱限制阻断，位置为 `DeviceIoControl`，与远端的 `CreateFileW` 失败不同。日志 `artifacts/e165-ci-long-path-console.txt`，未修改代码适配该限制 |
+| 沙箱外首次 | Core 444/444；离屏 115/2，暴露上述窗口构造问题。证据 `artifacts/plugin-host-20261212-014616-256d83`，汇总 `artifacts/e165-ci-long-path-verified.txt` |
+| 最终完整回归 | Core **444/444**、发布宿主离屏 **117/117**，宿主发布、独立插件构建/安装均通过；前后 **235 个宿主文件哈希不变**。证据 `artifacts/plugin-host-20261212-015047-30262c`，汇总 `artifacts/e165-ci-final.txt` |
+
+GPT‑6.2‑SOL/high 子代理静态 Review 无阻断，`git diff --check` 通过。代码仅改四个测试文件，其中启动退出检查主要为移动和复用窗口；同步当前台账与交接。修正尚未提交/推送，远端重跑待验，产品版本与已发布标签不变。离屏和合成故障通过不代表真实 Windows 关机、注销、托盘及硬件验收通过。
 
 <a id="evidence-host-shutdown-validation-isolation"></a>
 

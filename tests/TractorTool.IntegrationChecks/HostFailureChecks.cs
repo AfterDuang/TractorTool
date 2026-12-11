@@ -305,47 +305,6 @@ internal static class HostFailureChecks
             }
         });
 
-        foreach (var throwOnCancel in new[] { false, true })
-        check($"System exit cancels startup and waits for its operation{(throwOnCancel ? " despite a throwing cancellation observer" : "")}", () =>
-        {
-            using var cancellation = new CancellationTokenSource();
-            using var observer = cancellation.Token.Register(() =>
-            {
-                if (throwOnCancel) throw new InvalidOperationException("fixture startup cancellation failure");
-            });
-            var startup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            // The test process has the headless backend; this window is never shown or given a desktop lifetime.
-            var window = new MainWindow();
-            var desktop = DispatchProxy.Create<IClassicDesktopStyleApplicationLifetime, LifetimeProbe>();
-            var lifetime = (LifetimeProbe)(object)desktop;
-            lifetime.MainWindow = window;
-            var app = (App)RuntimeHelpers.GetUninitializedObject(typeof(App));
-            Set(app, "_startup", cancellation); Set(app, "_startupOperation", startup.Task); Set(app, "_desktop", desktop);
-            Task operation = Task.CompletedTask;
-            try
-            {
-                operation = Invoke(app, "EndWindowsSession");
-                Require(cancellation.IsCancellationRequested && !window.IsEnabled && !operation.IsCompleted && lifetime.Shutdowns == 0,
-                    "System exit must cancel startup, disable interaction and await startup's own cleanup before returning.");
-                startup.SetResult();
-                if (throwOnCancel)
-                {
-                    try { pump(operation); }
-                    catch (AggregateException) { }
-                    Require(operation.Exception?.Flatten().InnerExceptions.Any(ex => ex.Message == "fixture startup cancellation failure") == true,
-                        "The cancellation failure must remain observable after startup cleanup completes.");
-                }
-                else pump(operation);
-                Require(lifetime.Shutdowns == 0, "The startup coordinator retains ownership of finishing its desktop lifetime.");
-            }
-            finally
-            {
-                startup.TrySetResult();
-                try { pump(operation); } catch (AggregateException) { }
-                window.Close();
-            }
-        });
-
         check("Settings notification failure still waits for active settings and migration writes", () =>
         {
             using var started = new ManualResetEventSlim();
@@ -400,6 +359,50 @@ internal static class HostFailureChecks
             var first = Invoke(app, "StopServicesAsync");
             pump(first);
             Require(handler.Disposed && ReferenceEquals(first, Invoke(app, "StopServicesAsync")));
+        });
+    }
+
+    // Run after interactive checks on the existing shell: headless HWNDs are all zero, and shutdown disposes its dialogs.
+    public static void RunStartupShutdown(Action<string, Action> check, Action<Task> pump, MainWindow window)
+    {
+        foreach (var throwOnCancel in new[] { false, true })
+        check($"System exit cancels startup and waits for its operation{(throwOnCancel ? " despite a throwing cancellation observer" : "")}", () =>
+        {
+            Require(window.IsVisible && window.IsEnabled, "Startup shutdown requires a live, enabled shell.");
+            using var cancellation = new CancellationTokenSource();
+            using var observer = cancellation.Token.Register(() =>
+            {
+                if (throwOnCancel) throw new InvalidOperationException("fixture startup cancellation failure");
+            });
+            var startup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var desktop = DispatchProxy.Create<IClassicDesktopStyleApplicationLifetime, LifetimeProbe>();
+            var lifetime = (LifetimeProbe)(object)desktop;
+            lifetime.MainWindow = window;
+            var app = (App)RuntimeHelpers.GetUninitializedObject(typeof(App));
+            Set(app, "_startup", cancellation); Set(app, "_startupOperation", startup.Task); Set(app, "_desktop", desktop);
+            Task operation = Task.CompletedTask;
+            try
+            {
+                operation = Invoke(app, "EndWindowsSession");
+                Require(cancellation.IsCancellationRequested && !window.IsEnabled && !operation.IsCompleted && lifetime.Shutdowns == 0,
+                    "System exit must cancel startup, disable interaction and await startup's own cleanup before returning.");
+                startup.SetResult();
+                if (throwOnCancel)
+                {
+                    try { pump(operation); }
+                    catch (AggregateException) { }
+                    Require(operation.Exception?.Flatten().InnerExceptions.Any(ex => ex.Message == "fixture startup cancellation failure") == true,
+                        "The cancellation failure must remain observable after startup cleanup completes.");
+                }
+                else pump(operation);
+                Require(lifetime.Shutdowns == 0, "The startup coordinator retains ownership of finishing its desktop lifetime.");
+            }
+            finally
+            {
+                startup.TrySetResult();
+                try { pump(operation); } catch (AggregateException) { }
+                finally { window.IsEnabled = true; window.ShowWorkspace(); }
+            }
         });
     }
 
