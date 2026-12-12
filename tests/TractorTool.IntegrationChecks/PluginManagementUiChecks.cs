@@ -31,12 +31,12 @@ internal static class PluginManagementUiChecks
         PluginsViewModel Model(AppPaths paths, PluginManager manager, bool? enabled = null, PluginState? state = null)
         {
             var log = new AppLog(paths.LogRoot);
-            var host = new PluginHost(paths, compatibility, log);
             // Explicit management state fixture; does not load any DLL or claim plugin integration.
-            if (enabled is { } active) host.Records.Add(new(Path.Combine(paths.PluginRoot, "Checks.Ui", "1.0.0"),
+            List<PluginRecord> records = [];
+            if (enabled is { } active) records.Add(new(Path.Combine(paths.PluginRoot, "Checks.Ui", "1.0.0"),
                 Manifest(), state ?? (active ? PluginState.Loaded : PluginState.Disabled), "UI fixture"));
-            var vm = new PluginsViewModel(paths, host, new RelayCommand(() => { }), manager, log);
-            vm.Update([], []); return vm;
+            var vm = new PluginsViewModel(paths, new RelayCommand(() => { }), manager, log);
+            vm.Update(records, null, [], []); return vm;
         }
         void Assert(bool value) { if (!value) throw new Exception("Plugin management UI assertion failed"); }
         string Archive(AppPaths paths)
@@ -198,15 +198,15 @@ internal static class PluginManagementUiChecks
         });
         check("Filtering retains matching rows and same-ID version conflicts remain distinct", () =>
         {
-            var paths = Paths(); var log = new AppLog(paths.LogRoot);
-            var host = new PluginHost(paths, compatibility, log);
-            host.Records.Add(new(Path.Combine(paths.PluginRoot, "Checks.Ui", "1.0.0"), Manifest(), PluginState.Duplicate, "duplicate"));
-            host.Records.Add(new(Path.Combine(paths.PluginRoot, "Checks.Ui", "2.0.0"), Manifest(), PluginState.Duplicate, "duplicate"));
-            var vm = new PluginsViewModel(paths, host, new RelayCommand(() => { }));
-            vm.Update([], []);
+            var paths = Paths();
+            PluginRecord[] records = [
+                new(Path.Combine(paths.PluginRoot, "Checks.Ui", "1.0.0"), Manifest(), PluginState.Duplicate, "duplicate"),
+                new(Path.Combine(paths.PluginRoot, "Checks.Ui", "2.0.0"), Manifest() with { Version = "2.0.0" }, PluginState.Duplicate, "duplicate")];
+            var vm = new PluginsViewModel(paths, new RelayCommand(() => { }));
+            vm.Update(records, null, [], []);
             var cards = vm.Items.ToArray(); var changes = 0;
             vm.FilteredItems.CollectionChanged += (_, _) => changes++;
-            vm.Search = "fixture"; vm.Update([], []);
+            vm.Search = "fixture"; vm.Update(records, null, [], []);
             Assert(changes == 0 && vm.Items.SequenceEqual(cards) && !ReferenceEquals(cards[0], cards[1]));
             vm.Search = "no match"; Assert(vm.NoMatches && vm.FilteredItems.Count == 0);
             vm.Search = ""; Assert(!vm.NoMatches && vm.FilteredItems.SequenceEqual(cards));

@@ -156,6 +156,22 @@ try {
         1 = @(@{ ID = 'Example.External'; vErSiOn = '1.0.0'; DoWnLoAdS = @($download) })
         2 = @(@{ id = 'Example.External'; version = '2.0.0' })
     }
+    # Keep the standalone packaging script in step with Contracts without loading or compiling the SDK.
+    $contracts = Get-Content -LiteralPath (Join-Path $repo 'TractorTool.Contracts/PluginContracts.cs') -Raw
+    if ($contracts -cnotmatch 'public static class PluginApi\s*\{\s*public const string Version\s*=\s*"(\d+\.\d+)"') {
+        throw '无法读取 PluginApi.Version，不能验证打包脚本的协议边界。'
+    }
+    $currentApi = [version]$Matches[1]
+    $toolManifest = @{ apiVersion = '1.1'; dependencies = $deps[0] }
+    Expect-Rejection { & $readManifest -Json (ConvertTo-Json $toolManifest -Depth 8) } '外部依赖需要 API 1.2'
+    foreach ($api in @('1.2', $currentApi.ToString())) {
+        $toolManifest.apiVersion = $api
+        & $readManifest -Json (ConvertTo-Json $toolManifest -Depth 8) | Out-Null
+    }
+    foreach ($api in @("1.$($currentApi.Minor + 1)", '1.02', '1.2.0', '1.2 ', '2.0')) {
+        $toolManifest.apiVersion = $api
+        Expect-Rejection { & $readManifest -Json (ConvertTo-Json $toolManifest -Depth 8) } '插件 API 版本无效或不受支持'
+    }
     $consumerPath = 'Plugins/Example.Plugin0/1.2.3/tools/CUSTOM-PROBE.EXE'
     $privatePath = 'Plugins/Example.Plugin2/1.2.3/assets/custom-probe.exe'
     & $verify -AssetsDir (New-DistributionFixture 'private-tool-name' 3 -Dependencies $deps -ExtraPaths $privatePath)

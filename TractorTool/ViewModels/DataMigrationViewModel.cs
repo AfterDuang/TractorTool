@@ -32,7 +32,7 @@ public partial class DataMigrationViewModel : ViewModelBase
     public DataMigrationViewModel(AppPaths paths, PluginManager? manager, AppLog log)
     {
         _migration = new(paths); _source = paths.DataRoot; _manager = manager; _log = log;
-        try { Refresh(); }
+        try { Refresh(_migration.Snapshot); }
         catch (Exception ex) { Status = "无法读取迁移记录：" + ex.Message; }
     }
 
@@ -68,13 +68,16 @@ public partial class DataMigrationViewModel : ViewModelBase
     }
     private async Task CompleteAsync(Func<Task> action)
     {
-        try { await action(); Refresh(); }
+        try
+        {
+            await action();
+            Refresh(await Task.Run(() => _migration.Snapshot));
+        }
         catch (Exception ex) { Status = "数据迁移请求未完成：" + ex.Message; _log.Write("Storage", Status, ex); }
         finally { IsBusy = false; }
     }
-    private void Refresh()
+    private void Refresh(BootstrapSettings state)
     {
-        var state = _migration.Snapshot;
         Pending = state.Migration;
         PreviousDataRoot = state.PreviousDataRoot;
         if (Pending?.Error is { } error) Status = error;

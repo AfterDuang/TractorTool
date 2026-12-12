@@ -8,14 +8,14 @@ using TractorTool.Core.Packages.Environments;
 namespace TractorTool.Core.Packages.Node;
 
 internal sealed class NodeEnvironmentInstaller(HttpClient http, IProcessRunner processes, string cache)
+    : EnvironmentInstaller<NodeEnvironmentDefinition, NodeEnvironmentPolicy>
 {
-    internal async Task<NodeEnvironmentStorage.EnvironmentRecord> InstallAsync(string directory,
+    internal override Task<EnvironmentRecord> InstallAsync(string directory,
         NodeEnvironmentDefinition definition, Action<string> phase, CancellationToken token)
     {
         NodeEnvironmentDefinitions.Validate(definition);
         var constraints = NodeInputPolicy.Validate(definition);
-        var generation = NodeEnvironmentStorage.NewGeneration(directory, definition.Identity);
-        try
+        return InstallGenerationAsync(directory, definition, phase, token, async generation =>
         {
             NodeCacheStorage.Ensure(cache);
             var project = Path.Combine(generation, "environment"); Directory.CreateDirectory(project);
@@ -61,25 +61,7 @@ internal sealed class NodeEnvironmentInstaller(HttpClient http, IProcessRunner p
             if (!(await File.ReadAllBytesAsync(projectFile, token)).AsSpan().SequenceEqual(EnvironmentPolicy.Utf8.GetBytes(definition.ProjectText)) ||
                 !(await File.ReadAllBytesAsync(lockFile, token)).AsSpan().SequenceEqual(EnvironmentPolicy.Utf8.GetBytes(definition.LockText)))
                 throw new InvalidDataException("pnpm 修改了冻结输入，未发布环境。");
-            phase("正在校验环境文件…");
-            // Hoisted + copy keeps installed packages independent from the store. The inventory rejects all links.
-            var (hash, bytes) = await NodeEnvironmentStorage.WriteManifestAsync(generation, token).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            return new() { Definition = definition, Generation = Path.GetFileName(generation), InstalledRoot = generation,
-                ManifestHash = hash, InstalledBytes = bytes, GenerationHashes = new() { [Path.GetFileName(generation)] = hash } };
-        }
-        catch
-        {
-            try
-            {
-                NodeEnvironmentStorage.CheckGeneration(generation, definition.Identity);
-                PackageFiles.DeleteOwnedTree(directory, generation, NodeEnvironmentStorage.OwnerFile);
-                NodeEnvironmentStorage.DeleteGenerationManifest(generation);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-            throw;
-        }
+        });
     }
 
     internal static string[] PnpmOptions(string generation, string cache, string source) =>

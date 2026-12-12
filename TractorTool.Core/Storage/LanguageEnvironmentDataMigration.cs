@@ -4,16 +4,10 @@ using TractorTool.Core.Packages.Environments;
 
 namespace TractorTool.Core.Storage;
 
-public sealed partial class DataRootMigration
+internal sealed class LanguageEnvironmentDataMigration(
+    Func<string, PythonMigrationEnvironment, CancellationToken, Task>? rebuildPythonEnvironment,
+    Func<string, NodeMigrationEnvironment, CancellationToken, Task>? rebuildNodeEnvironment)
 {
-    // The original source hashes remain in TargetMarker.TargetHashes. Generated target
-    // files have their own inventory; they are never represented as byte-for-byte copies.
-    private sealed record PythonRebuild(PythonMigrationEnvironment Environment,
-        List<MigrationEntry>? TargetEntries, Dictionary<string, string>? TargetHashes);
-
-    private sealed record NodeRebuild(NodeMigrationEnvironment Environment,
-        List<MigrationEntry>? TargetEntries, Dictionary<string, string>? TargetHashes);
-
     private sealed record RebuildRegion(string Root, List<MigrationEntry>? Entries, Dictionary<string, string>? Hashes,
         PythonMigrationEnvironment? Python, NodeMigrationEnvironment? Node)
     {
@@ -22,7 +16,7 @@ public sealed partial class DataRootMigration
             : NodeEnvironmentService.ValidateMigratedEnvironmentAsync(packageRoot, Node!, token);
     }
 
-    private static IEnumerable<RebuildRegion> RebuildRegions(TargetMarker marker)
+    private static IEnumerable<RebuildRegion> RebuildRegions(MigrationTarget marker)
     {
         foreach (var item in marker.PythonRebuilds ?? [])
         {
@@ -36,7 +30,20 @@ public sealed partial class DataRootMigration
         }
     }
 
-    private TargetMarker RebuildLanguageEnvironments(DataMigrationRequest request, TargetMarker marker,
+    internal static MigrationTarget PlanRebuilds(DataMigrationRequest request, MigrationTarget marker, CancellationToken token)
+    {
+        // A readable environment is not necessarily portable. Validate it before copying any files.
+        var packageRoot = Path.Combine(request.Source, "Packages");
+        var python = PythonEnvironmentService.ReadMigrationEnvironments(packageRoot, validatePayload: true, token);
+        var node = NodeEnvironmentService.ReadMigrationEnvironments(packageRoot, validatePayload: true, token);
+        return marker with
+        {
+            PythonRebuilds = python.Count == 0 ? null : python.Select(e => new MigrationTarget.PythonRebuild(e, null, null)).ToList(),
+            NodeRebuilds = node.Count == 0 ? null : node.Select(e => new MigrationTarget.NodeRebuild(e, null, null)).ToList()
+        };
+    }
+
+    internal MigrationTarget Rebuild(DataMigrationRequest request, MigrationTarget marker,
         IProgress<string>? progress, CancellationToken token)
     {
         ValidateLanguagePlan(marker);
@@ -65,7 +72,7 @@ public sealed partial class DataRootMigration
                 (rebuildNodeEnvironment ?? throw new InvalidOperationException("当前启动入口未提供 Node 环境迁移能力，原数据已保留。"))
                     (targetPackages, item.Node!, token).GetAwaiter().GetResult();
             item.ValidateAsync(targetPackages, token).GetAwaiter().GetResult();
-            var entries = Inventory(request.Target, token).Where(e => Under(item.Root, e.Relative)).ToList();
+            var entries = MigrationFiles.Inventory(request.Target, token).Where(e => Under(item.Root, e.Relative)).ToList();
             if (!entries.Any(e => SameRelative(e.Relative, item.Root) && e.IsDirectory))
                 throw new IOException("依赖重建目标目录缺失，迁移未提交。");
             var hashes = HashEntries(request.Target, entries, token);
@@ -74,17 +81,17 @@ public sealed partial class DataRootMigration
                     ? p with { TargetEntries = entries, TargetHashes = hashes } : p).ToList() }
                 : marker with { NodeRebuilds = marker.NodeRebuilds!.Select(p => p.Environment == item.Node
                     ? p with { TargetEntries = entries, TargetHashes = hashes } : p).ToList() };
-            SaveTargetMarker(request, marker);
+            marker.Save(request);
         }
         // A rebuild may download or take time. Recheck source and ordinary copies before commit.
         VerifyLanguageCopyBaseline(request, marker, token);
-        using var verified = OpenRebuiltLanguageTargets(request, marker, token);
+        using var verified = OpenRebuiltTargets(request, marker, token);
         return marker;
     }
 
-    private static void ValidateLanguagePlan(TargetMarker marker)
+    private static void ValidateLanguagePlan(MigrationTarget marker)
     {
-        if (marker.PythonRebuilds is null && marker.NodeRebuilds is null) return;
+        if (!marker.HasRebuilds) return;
         if (marker.PythonRebuilds is { Count: < 1 or > 4096 } || marker.NodeRebuilds is { Count: < 1 or > 4096 } || marker.Cleanup is null || marker.TargetHashes is null)
             throw new InvalidDataException("依赖迁移记录缺少完整的原始复制证据。");
         var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -138,7 +145,7 @@ public sealed partial class DataRootMigration
         return Path.Combine("Packages", expected);
     }
 
-    private static bool IsLanguageRebuildPath(TargetMarker marker, string relative) =>
+    internal static bool IsRebuildPath(MigrationTarget marker, string relative) =>
         RebuildRegions(marker).Any(item => Under(item.Root, relative));
 
     private static Dictionary<string, string> HashEntries(string root, IEnumerable<MigrationEntry> entries, CancellationToken token)
@@ -148,96 +155,78 @@ public sealed partial class DataRootMigration
         foreach (var entry in entries.Where(e => !e.IsDirectory))
         {
             token.ThrowIfCancellationRequested();
-            var path = Path.Combine(root, entry.Relative); CheckPath(path);
+            var path = Path.Combine(root, entry.Relative); DataDirectories.CheckPath(path);
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (stream.Length != entry.Length) throw new IOException("依赖环境文件在校验时发生变化：" + entry.Relative);
-            result.Add(entry.Relative, Convert.ToHexString(Hash(stream, buffer, token)));
+            result.Add(entry.Relative, Convert.ToHexString(MigrationFiles.Hash(stream, buffer, token)));
         }
         return result;
     }
 
-    private static TargetMarker RefreshLanguageCopyBaseline(DataMigrationRequest request, TargetMarker marker,
+    private static MigrationTarget RefreshLanguageCopyBaseline(DataMigrationRequest request, MigrationTarget marker,
         IProgress<string>? progress, CancellationToken token)
     {
-        var current = Inventory(request.Source, token, includeCache: true).ToDictionary(e => e.Relative, StringComparer.Ordinal);
+        var current = MigrationFiles.Inventory(request.Source, token, includeCache: true).ToDictionary(e => e.Relative, StringComparer.Ordinal);
         var original = marker.Cleanup!.ToDictionary(e => e.Relative, StringComparer.Ordinal);
-        foreach (var entry in original.Values.Where(e => RequiresCopy(e.Relative)))
+        foreach (var entry in original.Values.Where(e => MigrationFiles.RequiresCopy(e.Relative)))
             if (!current.TryGetValue(entry.Relative, out var now) || entry != now)
                 throw new IOException("原有数据在依赖环境迁移期间发生变化，未切换数据目录。");
-        if (current.Values.Any(e => !original.ContainsKey(e.Relative) && IsLanguageRebuildPath(marker, e.Relative)))
+        if (current.Values.Any(e => !original.ContainsKey(e.Relative) && IsRebuildPath(marker, e.Relative)))
             throw new IOException("原依赖环境出现未登记文件，未切换数据目录。");
 
         var buffer = new byte[1024 * 1024];
-        foreach (var entry in original.Values.Where(e => !e.IsDirectory && RequiresCopy(e.Relative)))
-            VerifyRebuildSource(request, entry.Relative, marker.TargetHashes!, buffer, token);
+        foreach (var entry in original.Values.Where(e => !e.IsDirectory && MigrationFiles.RequiresCopy(e.Relative)))
+            MigrationFiles.VerifySource(request, entry.Relative, marker.TargetHashes!, buffer, token);
 
         // A failed startup may add logs or refresh disposable caches. Reuse the non-overwriting
         // copy transaction for ordinary files; rebuilt regions retain their original evidence.
-        var (cleanup, hashes) = CopyAndVerify(request, progress, token, marker);
-        if (cleanup.Count != current.Count || cleanup.Any(e => !current.TryGetValue(e.Relative, out var before) || e != before) ||
-            marker.TargetHashes!.Any(p => !hashes.TryGetValue(p.Key, out var hash) || hash != p.Value))
+        var refreshed = MigrationFiles.CopyAndVerify(request, marker, progress, token, relative => IsRebuildPath(marker, relative));
+        if (refreshed.Cleanup!.Count != current.Count ||
+            refreshed.Cleanup.Any(e => !current.TryGetValue(e.Relative, out var before) || e != before) ||
+            marker.TargetHashes!.Any(p => !refreshed.TargetHashes!.TryGetValue(p.Key, out var hash) || hash != p.Value))
             throw new IOException("原数据在重试复制期间发生变化，未切换数据目录。");
-        marker = marker with { Cleanup = cleanup, TargetHashes = hashes };
-        SaveTargetMarker(request, marker);
-        return marker;
+        refreshed.Save(request);
+        return refreshed;
     }
 
-    private static void VerifyLanguageCopyBaseline(DataMigrationRequest request, TargetMarker marker, CancellationToken token)
+    private static void VerifyLanguageCopyBaseline(DataMigrationRequest request, MigrationTarget marker, CancellationToken token)
     {
-        foreach (var path in Directory.EnumerateFileSystemEntries(request.Target))
-        {
-            CheckPath(path);
-            if (!DataDirectories.OwnedNames.Contains(Path.GetFileName(path), StringComparer.Ordinal) &&
-                Path.GetFileName(path) is not (MarkerName or MarkerBackupName or "host.lock") && Path.GetFileName(path) != MarkerPendingName(request))
-                throw new IOException("迁移目标出现不属于此次迁移的根目录内容，原数据已保留。");
-        }
+        MigrationTarget.ValidateContents(request, allowCache: true, allowCopyTemp: false);
         var cleanup = marker.Cleanup!;
-        if (!cleanup.SequenceEqual(Inventory(request.Source, token, includeCache: true)))
+        if (!cleanup.SequenceEqual(MigrationFiles.Inventory(request.Source, token, includeCache: true)))
             throw new IOException("原数据在依赖环境迁移期间发生变化，未切换数据目录。");
-        var sourceFiles = cleanup.Where(e => !e.IsDirectory && RequiresCopy(e.Relative)).ToArray();
+        var sourceFiles = cleanup.Where(e => !e.IsDirectory && MigrationFiles.RequiresCopy(e.Relative)).ToArray();
         if (marker.TargetHashes!.Count != sourceFiles.Length)
             throw new InvalidDataException("依赖迁移缺少原文件摘要。");
         var buffer = new byte[1024 * 1024];
         foreach (var entry in sourceFiles)
-            VerifyRebuildSource(request, entry.Relative, marker.TargetHashes, buffer, token);
+            MigrationFiles.VerifySource(request, entry.Relative, marker.TargetHashes, buffer, token);
 
-        var expected = cleanup.Where(e => RequiresCopy(e.Relative) && !IsLanguageRebuildPath(marker, e.Relative))
+        var expected = cleanup.Where(e => MigrationFiles.RequiresCopy(e.Relative) && !IsRebuildPath(marker, e.Relative))
             .ToDictionary(e => e.Relative, StringComparer.Ordinal);
-        var actual = Inventory(request.Target, token).Where(e => !IsLanguageRebuildPath(marker, e.Relative)).ToArray();
+        var actual = MigrationFiles.Inventory(request.Target, token).Where(e => !IsRebuildPath(marker, e.Relative)).ToArray();
         if (expected.Count != actual.Length || actual.Any(e => !expected.TryGetValue(e.Relative, out var original) ||
             original.IsDirectory != e.IsDirectory || original.Length != e.Length))
             throw new IOException("迁移目标的普通文件发生变化，已保留原数据。");
         foreach (var entry in actual.Where(e => !e.IsDirectory))
         {
             token.ThrowIfCancellationRequested();
-            var path = Path.Combine(request.Target, entry.Relative); CheckPath(path);
+            var path = Path.Combine(request.Target, entry.Relative); DataDirectories.CheckPath(path);
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (!marker.TargetHashes.TryGetValue(entry.Relative, out var expectedHash) ||
-                Convert.ToHexString(Hash(file, buffer, token)) != expectedHash)
+                Convert.ToHexString(MigrationFiles.Hash(file, buffer, token)) != expectedHash)
                 throw new IOException("迁移目标的普通文件摘要发生变化：" + entry.Relative);
         }
     }
 
-    private static void VerifyRebuildSource(DataMigrationRequest request, string relative,
-        IReadOnlyDictionary<string, string> hashes, byte[] buffer, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        if (!hashes.TryGetValue(relative, out var expected) || !EnvironmentPolicy.IsHash(expected))
-            throw new InvalidDataException("迁移缺少原文件摘要：" + relative);
-        var path = Path.Combine(request.Source, relative); CheckPath(path);
-        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (Convert.ToHexString(Hash(file, buffer, token)) != expected)
-            throw new IOException("原文件与迁移前摘要不一致，已停止清理：" + relative);
-    }
-
-    private static VerifiedLanguageTargets OpenRebuiltLanguageTargets(DataMigrationRequest request, TargetMarker marker, CancellationToken token)
+    internal static IDisposable OpenRebuiltTargets(DataMigrationRequest request, MigrationTarget marker, CancellationToken token)
     {
         var result = new VerifiedLanguageTargets();
         try
         {
             ValidateLanguagePlan(marker);
-            if (marker.PythonRebuilds is null && marker.NodeRebuilds is null) return result;
-            var actual = Inventory(request.Target, token);
+            if (!marker.HasRebuilds) return result;
+            var actual = MigrationFiles.Inventory(request.Target, token);
             var buffer = new byte[1024 * 1024];
             foreach (var rebuilt in RebuildRegions(marker))
             {
@@ -251,10 +240,10 @@ public sealed partial class DataRootMigration
                 foreach (var entry in rebuilt.Entries.Where(e => !e.IsDirectory))
                 {
                     token.ThrowIfCancellationRequested();
-                    var path = Path.Combine(request.Target, entry.Relative); CheckPath(path);
+                    var path = Path.Combine(request.Target, entry.Relative); DataDirectories.CheckPath(path);
                     var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
                     result.Files.Add(stream);
-                    if (stream.Length != entry.Length || Convert.ToHexString(Hash(stream, buffer, token)) != rebuilt.Hashes[entry.Relative])
+                    if (stream.Length != entry.Length || Convert.ToHexString(MigrationFiles.Hash(stream, buffer, token)) != rebuilt.Hashes[entry.Relative])
                         throw new IOException("依赖重建环境与已保存摘要不一致，原数据已保留：" + entry.Relative);
                 }
             }

@@ -22,16 +22,17 @@ public sealed class BackgroundTaskService
     {
         _log = log;
         _store = new(storePath, TaskHistory.Validate);
-        // Loading and durable writes never perform synchronous file I/O on the UI caller.
-        _initialization = Task.Run(InitializeAsync);
+        _initialization = Task.Run(Initialize);
     }
 
     public event EventHandler? Changed;
     public IReadOnlyList<BackgroundTaskSnapshot> Snapshot
     {
-        get { lock (_sync) return _entries.Values.Select(e => e.Value).OrderByDescending(s => s.CreatedAt).ToArray(); }
+        // Pending submissions participate in shutdown, but are not public until their batch is durable.
+        get { lock (_sync) return _entries.Values.Where(e => e.Ready).Select(e => e.Value).OrderByDescending(s => s.CreatedAt).ToArray(); }
     }
-    public bool HasActive { get { lock (_sync) return _entries.Values.Any(e => Active(e.Value.State)); } }
+    public int ActiveCount { get { lock (_sync) return _entries.Values.Count(e => Active(e.Value.State)); } }
+    public bool HasActive => ActiveCount != 0;
     public string? PersistenceError { get { lock (_sync) return _persistenceError; } }
 
     public BackgroundTaskScope CreateScope(string pluginId, CancellationToken stoppingToken = default)
@@ -68,26 +69,26 @@ public sealed class BackgroundTaskService
 
     public async Task FlushAsync()
     {
-        await _initialization;
+        // Even after startup, keep synchronous storage and logging off the caller's UI thread.
+        await _initialization.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         await _writes.WaitAsync();
-        try { await EnsureLoadedAsync(); await SaveAsync(); }
+        try { EnsureLoaded(); Save(); }
         finally { _writes.Release(); Notify(); }
     }
 
-    private async Task InitializeAsync()
+    private void Initialize()
     {
-        await _writes.WaitAsync();
-        try { await EnsureLoadedAsync(); }
+        try { EnsureLoaded(); }
         catch (Exception ex) { ReportPersistence(ex); }
-        finally { _writes.Release(); Notify(); }
+        finally { Notify(); }
     }
 
     // An invalid file stays untouched. Retrying after repair reloads it before allowing new work.
-    private async Task EnsureLoadedAsync()
+    private void EnsureLoaded()
     {
         if (_loaded) return;
         TaskHistory history;
-        try { history = await Task.Run(_store.Load); }
+        try { history = _store.Load(); }
         catch (Exception ex) { ReportPersistence(ex); throw; }
         lock (_sync)
         {
@@ -98,7 +99,7 @@ public sealed class BackgroundTaskService
                     State = BackgroundTaskState.Interrupted, Message = "上次运行中断，未自动重试。",
                     FinishedAt = DateTimeOffset.UtcNow
                 } : saved;
-                var entry = new Entry(this, null, value);
+                var entry = new Entry(this, null, value) { Ready = true };
                 entry.Completion.TrySetResult(value);
                 entry.DisposeResources();
                 _entries.Add(value.Id, entry);
@@ -109,8 +110,8 @@ public sealed class BackgroundTaskService
         var interrupted = history.Tasks.Count(s => Active(s.State));
         if (interrupted > 0)
         {
-            await SaveAsync();
-            _log.Write(AppLogLevel.Warning, "Tasks", $"上次运行有 {interrupted} 个任务中断；已保留摘要，请返回工具重新提交。");
+            Save();
+            WriteLog($"上次运行有 {interrupted} 个任务中断；已保留摘要，请返回工具重新提交。", level: AppLogLevel.Warning);
         }
         else ClearPersistenceError();
     }
@@ -124,12 +125,12 @@ public sealed class BackgroundTaskService
             string.IsNullOrWhiteSpace(request.Title) || request.Title.Length > 512) || batch.Any(request => request.BatchId != batch[0].BatchId))
             throw new ArgumentException("批次不能为空，须使用同一批次标识与不超过 512 字符的任务名称。", nameof(requests));
         cancellationToken.ThrowIfCancellationRequested();
-        await _initialization;
+        await _initialization.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         await _writes.WaitAsync(cancellationToken);
-        Entry[] entries = [];
         try
         {
-            await EnsureLoadedAsync();
+            EnsureLoaded();
+            Entry[] entries;
             lock (_sync)
             {
                 ObjectDisposedException.ThrowIf(_closed || owner.Closed, owner);
@@ -139,7 +140,7 @@ public sealed class BackgroundTaskService
                         BackgroundTaskState.Queued, null, "等待执行", null, null, DateTimeOffset.UtcNow, null))).ToArray();
                 foreach (var entry in entries) _entries.Add(entry.Id, entry);
             }
-            try { await SaveAsync(); }
+            try { Save(); }
             catch
             {
                 lock (_sync)
@@ -155,11 +156,14 @@ public sealed class BackgroundTaskService
             }
             // Registration may synchronously cancel; the callback only schedules asynchronous persistence.
             foreach (var entry in entries) entry.CallerCancellation = cancellationToken.Register(entry.Cancel);
-            lock (_sync) foreach (var entry in entries) entry.Ready = true;
             bool stopped;
-            lock (_sync) stopped = owner.Closed || _closed;
+            lock (_sync)
+            {
+                foreach (var entry in entries) entry.Ready = true;
+                stopped = owner.Closed || _closed;
+            }
             if (stopped) foreach (var entry in entries) entry.Cancel();
-            foreach (var entry in entries) _log.Write("Tasks", $"{entry.Value.PluginId} · {entry.Value.Title}：已加入任务，批次 {entry.Value.BatchId:N}。");
+            foreach (var entry in entries) WriteLog($"{entry.Value.PluginId} · {entry.Value.Title}：已加入任务，批次 {entry.Value.BatchId:N}。");
             return entries;
         }
         finally { _writes.Release(); Notify(); }
@@ -179,25 +183,25 @@ public sealed class BackgroundTaskService
 
     private void Cancel(Entry entry)
     {
-        bool queued;
         lock (_sync)
         {
             if (!Active(entry.Value.State) || entry.Value.State == BackgroundTaskState.Cancelling) return;
-            queued = entry.Value.State == BackgroundTaskState.Queued;
+            var queued = entry.Value.State == BackgroundTaskState.Queued;
             entry.Value = entry.Value with
             {
                 State = queued ? BackgroundTaskState.Cancelled : BackgroundTaskState.Cancelling,
                 Message = queued ? "已取消" : "正在取消", FinishedAt = queued ? DateTimeOffset.UtcNow : null
             };
-            entry.Cancellation ??= Task.Run(async () =>
+            entry.Cancellation = Task.Run(async () =>
             {
-                try { await entry.Stop.CancelAsync(); }
-                catch (Exception ex) { _log.Write(entry.Value.PluginId, "任务取消回调失败", ex); }
+                var cancellation = entry.Stop.CancelAsync();
+                WriteLog($"{entry.Value.PluginId} · {entry.Value.Title}：已收到取消请求。");
+                try { await cancellation; }
+                catch (Exception ex) { WriteLog("任务取消回调失败", ex, source: entry.Value.PluginId); }
             });
             if (queued) entry.Finishing ??= Task.Run(() => FinishAsync(entry));
             else _ = Task.Run(PersistObservedAsync);
         }
-        _log.Write("Tasks", $"{entry.Value.PluginId} · {entry.Value.Title}：已收到取消请求。");
         Notify();
     }
 
@@ -208,7 +212,7 @@ public sealed class BackgroundTaskService
         lock (_sync)
         {
             if (!entry.Ready) throw new InvalidOperationException("任务记录尚未提交。");
-            if (!Active(entry.Value.State)) return entry.Completion.Task;
+            if (!Active(entry.Value.State) || _closed || entry.Owner!.Closed) return entry.Completion.Task;
             if (entry.Started) throw new InvalidOperationException("同一任务只能执行一次。");
             entry.Started = true;
             // Run on the thread pool so neither a callback nor persistence blocks the UI.
@@ -227,24 +231,29 @@ public sealed class BackgroundTaskService
                 lock (_sync)
                 {
                     if (entry.Value.State != BackgroundTaskState.Queued) return;
+                    if (_closed || entry.Owner!.Closed)
+                    {
+                        MarkCancelled(entry);
+                        return;
+                    }
                     entry.Value = entry.Value with { State = BackgroundTaskState.Running, Message = "正在执行" };
                 }
                 // A running summary must also be durable before invoking plugin code.
-                await SaveAsync();
+                Save();
             }
             finally { _writes.Release(); Notify(); }
             lock (_sync)
-                if (entry.Value.State == BackgroundTaskState.Cancelling || entry.Stop.IsCancellationRequested)
+                if (_closed || entry.Owner!.Closed || entry.Value.State == BackgroundTaskState.Cancelling || entry.Stop.IsCancellationRequested)
                 {
-                    entry.Value = entry.Value with { State = BackgroundTaskState.Cancelled, Message = "已取消", FinishedAt = DateTimeOffset.UtcNow };
+                    MarkCancelled(entry);
                     return;
                 }
-            _log.Write("Tasks", $"{entry.Value.PluginId} · {entry.Value.Title}：开始执行。");
+            WriteLog($"{entry.Value.PluginId} · {entry.Value.Title}：开始执行。");
             var execution = execute(new DirectProgress(p => ReportProgress(entry, p)), entry.Stop.Token);
             await ((Task)execution).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             if (execution.IsCanceled && (entry.Stop.IsCancellationRequested || entry.Value.State == BackgroundTaskState.Cancelling))
             {
-                lock (_sync) entry.Value = entry.Value with { State = BackgroundTaskState.Cancelled, Message = "已取消", FinishedAt = DateTimeOffset.UtcNow };
+                lock (_sync) MarkCancelled(entry);
                 return;
             }
             var result = await execution.ConfigureAwait(false);
@@ -257,7 +266,7 @@ public sealed class BackgroundTaskService
         }
         catch (OperationCanceledException) when (entry.Stop.IsCancellationRequested || entry.Value.State == BackgroundTaskState.Cancelling)
         {
-            lock (_sync) entry.Value = entry.Value with { State = BackgroundTaskState.Cancelled, Message = "已取消", FinishedAt = DateTimeOffset.UtcNow };
+            lock (_sync) MarkCancelled(entry);
         }
         catch (Exception ex)
         {
@@ -271,6 +280,9 @@ public sealed class BackgroundTaskService
             await finishing;
         }
     }
+
+    private static void MarkCancelled(Entry entry) => entry.Value = entry.Value with
+        { State = BackgroundTaskState.Cancelled, Message = "已取消", FinishedAt = DateTimeOffset.UtcNow };
 
     private void ReportProgress(Entry entry, BackgroundTaskProgress progress)
     {
@@ -290,7 +302,7 @@ public sealed class BackgroundTaskService
                 entry.LastProgressBand = band;
             }
         }
-        if (milestone is not null) _log.Write("Tasks", milestone);
+        if (milestone is not null) WriteLog(milestone);
         Notify(); // Progress is coalesced in memory, not written for each frame.
     }
 
@@ -298,8 +310,7 @@ public sealed class BackgroundTaskService
     {
         if (entry.Cancellation is not null) await entry.Cancellation;
         await PersistObservedAsync();
-        _log.Write(entry.Value.State == BackgroundTaskState.Failed ? AppLogLevel.Error : AppLogLevel.Info, "Tasks",
-            $"{entry.Value.PluginId} · {entry.Value.Title}：{entry.Value.Message}" +
+        WriteLog($"{entry.Value.PluginId} · {entry.Value.Title}：{entry.Value.Message}" +
             (entry.Value.Result is { } result ? $" · {result}" : ""), entry.Failure);
         entry.DisposeResources();
         lock (_sync) { entry.Completion.TrySetResult(entry.Value); TrimHistory(); }
@@ -309,12 +320,12 @@ public sealed class BackgroundTaskService
     private async Task PersistObservedAsync()
     {
         await _writes.WaitAsync();
-        try { await SaveAsync(); }
+        try { Save(); }
         catch (Exception ex) { ReportPersistence(ex); }
         finally { _writes.Release(); Notify(); }
     }
 
-    private async Task SaveAsync()
+    private void Save()
     {
         TaskHistory history;
         lock (_sync)
@@ -323,7 +334,7 @@ public sealed class BackgroundTaskService
             history = new() { Tasks = _entries.Values.Select(e => e.Value).Where(s => Active(s.State))
                 .Concat(_entries.Values.Select(e => e.Value).Where(s => !Active(s.State)).OrderByDescending(s => s.FinishedAt).Take(100)).ToArray() };
         }
-        try { await Task.Run(() => _store.Save(history)); ClearPersistenceError(); }
+        try { _store.Save(history); ClearPersistenceError(); }
         catch (Exception ex) { ReportPersistence(ex); throw; }
     }
 
@@ -334,6 +345,13 @@ public sealed class BackgroundTaskService
         foreach (var id in remove) _entries.Remove(id);
     }
 
+    // Diagnostic callbacks must not strand a durable task or interrupt its cancellation and cleanup.
+    private void WriteLog(string message, Exception? error = null, AppLogLevel? level = null, string source = "Tasks")
+    {
+        try { _log.Write(level ?? (error is null ? AppLogLevel.Info : AppLogLevel.Error), source, message, error); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceError("任务日志写入失败：{0}", ex); }
+    }
+
     private void ReportPersistence(Exception error)
     {
         lock (_sync)
@@ -342,7 +360,7 @@ public sealed class BackgroundTaskService
             if (_persistenceError == message) return;
             _persistenceError = message;
         }
-        _log.Write("Tasks", "任务记录保存或读取失败；原文件保留，新任务必须成功记录后才能执行。", error);
+        WriteLog("任务记录保存或读取失败；原文件保留，新任务必须成功记录后才能执行。", error);
     }
     private void ClearPersistenceError() { lock (_sync) _persistenceError = null; }
     private void Notify()
@@ -351,7 +369,7 @@ public sealed class BackgroundTaskService
         if (listeners is null) return;
         foreach (EventHandler listener in listeners.GetInvocationList())
             try { listener(this, EventArgs.Empty); }
-            catch (Exception ex) { _log.Write("Tasks", "任务状态订阅者失败", ex); }
+            catch (Exception ex) { WriteLog("任务状态订阅者失败", ex); }
     }
 
     private static bool Active(BackgroundTaskState state) => state is BackgroundTaskState.Queued or BackgroundTaskState.Running or BackgroundTaskState.Cancelling;

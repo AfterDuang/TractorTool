@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -13,8 +14,7 @@ public partial class HomeViewModel(IRelayCommand showPluginsCommand, IRelayComma
     public IRelayCommand ShowPluginsCommand { get; } = showPluginsCommand;
     public IRelayCommand ShowSettingsCommand { get; } = showSettingsCommand;
 
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsEmpty))]
-    private IReadOnlyList<HomePluginCard> _installedPlugins = [];
+    public ObservableCollection<HomePluginCard> InstalledPlugins { get; } = [];
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsEmpty))]
     private bool _isLoading = true;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasDirectoryError)), NotifyPropertyChangedFor(nameof(IsEmpty))]
@@ -24,11 +24,17 @@ public partial class HomeViewModel(IRelayCommand showPluginsCommand, IRelayComma
     public bool HasDirectoryError => !string.IsNullOrWhiteSpace(DirectoryError);
     public bool IsEmpty => !IsLoading && !HasDirectoryError && InstalledPlugins.Count == 0;
 
+    internal void PublishReady(PluginCard plugin, string summary)
+    {
+        var index = InstalledPlugins.Count(card => card.Plugin.PluginOrder < plugin.PluginOrder);
+        InstalledPlugins.Insert(index, new(plugin, plugin.OpenCommand ?? ShowPluginsCommand));
+        Summary = summary;
+    }
+
     public void Update(IEnumerable<PluginCard> plugins, string summary, string? directoryError)
     {
-        // Reuse the host's catalog and navigation commands. Never instantiate plugin pages here.
-        InstalledPlugins = plugins.Select(plugin => new HomePluginCard(
-            plugin, plugin.OpenCommand ?? ShowPluginsCommand)).ToArray();
+        Synchronize(InstalledPlugins, plugins.Select(plugin =>
+            new HomePluginCard(plugin, plugin.OpenCommand ?? ShowPluginsCommand)).ToArray());
         Summary = summary;
         DirectoryError = directoryError;
         IsLoading = false;

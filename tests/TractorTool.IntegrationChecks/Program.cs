@@ -475,7 +475,7 @@ void AssertCleaned(string directory, bool hadBackground = true)
     if (hadBackground) Assert(HasMarker(directory, "background-completed"));
 }
 void ShutdownCase(string name, (string Id, string EntryType)[] variants,
-    Action<PluginHost, AppLog, Dictionary<string, string>> action)
+    Action<PluginHost, AppLog, Dictionary<string, string>, AppPaths> action)
 {
     Check(name, () =>
     {
@@ -488,13 +488,13 @@ void ShutdownCase(string name, (string Id, string EntryType)[] variants,
             var directory = Path.Combine(casePaths.PluginRoot, variant.Id, originalManifest.Version);
             CopyTree(fixtureDirectory, directory);
             File.WriteAllText(Path.Combine(directory, "plugin.json"), JsonSerializer.Serialize(
-                originalManifest with { Id = variant.Id, EntryType = "IndependentPlugin." + variant.EntryType }, JsonOptions.Value));
+                originalManifest with { Id = variant.Id, Name = variant.Id, EntryType = "IndependentPlugin." + variant.EntryType }, JsonOptions.Value));
             data[variant.Id] = casePaths.GetPluginDataDirectory(variant.Id);
             Directory.CreateDirectory(data[variant.Id]);
         }
         var caseLog = new AppLog(casePaths.LogRoot);
         var caseHost = new PluginHost(casePaths, compatibility, caseLog);
-        try { caseHost.Discover([]); action(caseHost, caseLog, data); }
+        try { caseHost.Discover([]); action(caseHost, caseLog, data, casePaths); }
         finally
         {
             // Failed assertions must still release only this case's fixture gates.
@@ -504,8 +504,84 @@ void ShutdownCase(string name, (string Id, string EntryType)[] variants,
         }
     });
 }
+foreach (var (stopEarly, failNotification, name) in new[]
+{
+    (false, false, "A ready plugin opens while an earlier plugin waits, with stable discovery order and page identity"),
+    (true, false, "Shutdown preserves the ready catalog and rejects a late plugin registration"),
+    (false, true, "A failed navigation notification preserves subsequent plugin order and startup completion")
+})
+ShutdownCase(name,
+    [("Test.WaitA", "DelayedCatalogPlugin"), ("Test.WaitB", "DelayedCatalogPlugin")],
+    (caseHost, caseLog, data, casePaths) =>
+    {
+        using var manager = new PluginManager(casePaths, compatibility);
+        using var tray = new TrayService(() => { }, () => Task.CompletedTask, caseLog, disabled: true);
+        using var model = new MainViewModel(casePaths, caseHost, caseLog,
+            new SettingsViewModel(casePaths, new(Path.Combine(casePaths.ConfigRoot, "settings.json")), new(), caseLog),
+            () => Task.CompletedTask, manager, tray: tray);
+        var firstReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        model.Home.InstalledPlugins.CollectionChanged += (_, _) => firstReady.TrySetResult();
+        var initialization = model.InitializeAsync();
+        try
+        {
+            Pump(Task.WhenAll(data.Values.Select(directory => WaitForMarkerAsync(directory, "initialize-started"))));
+            var earlier = caseHost.Records[0].Manifest!.Id;
+            var later = caseHost.Records[1].Manifest!.Id;
+            if (failNotification)
+            {
+                var inserted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                model.Navigation.CollectionChanged += (_, _) =>
+                {
+                    if (inserted.TrySetResult()) throw new InvalidOperationException("navigation observer failed");
+                };
+                Release(data[earlier], "initialize");
+                Pump(inserted.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+                Release(data[later], "initialize");
+                Pump(initialization);
+                Assert(model.Navigation.Select(n => n.Key).SequenceEqual(["home", earlier + "/lifecycle", later + "/lifecycle"]));
+                Assert(model.Plugins.CanInstall && model.Plugins.OperationStatus.Contains("navigation observer failed"));
+                Assert(model.Home.InstalledPlugins.Count == 2 && caseHost.Records.All(r => r.State == PluginState.Loaded));
+                return;
+            }
+            Release(data[later], "initialize");
+            Pump(firstReady.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert(!initialization.IsCompleted && model.Plugins.IsLoading && model.Home.IsLoading);
+            var card = model.Home.InstalledPlugins.Single();
+            Assert(card.Plugin.CanOpen && model.Plugins.Items.Single() == card.Plugin && !model.Plugins.CanInstall);
+            card.OpenCommand.Execute(null);
+            var openPage = model.CurrentPage;
+            Assert(openPage is TextBlock && model.SelectedNavigation?.Key == later + "/lifecycle");
+            Assert(model.Settings.PluginSettings.Single().Title == later && tray.Menu.Items.Count == 5);
+            if (stopEarly)
+            {
+                var shutdown = Task.WhenAll(model.BeginShutdown(), caseHost.DisposeAsync().AsTask());
+                Release(data[earlier], "initialize");
+                Pump(shutdown);
+                Assert(model.Home.InstalledPlugins.Count == 1 && model.Navigation.Count == 2 && tray.Menu.Items.Count == 3);
+                Assert(!HasMarker(data[earlier], "registered") && !HasMarker(data[earlier], "background-started"));
+                Assert(model.Settings.PluginSettings.Single().Title == later);
+                AssertCleaned(data[earlier], hadBackground: false);
+                AssertCleaned(data[later]);
+                return;
+            }
+            Release(data[earlier], "initialize");
+            Pump(initialization);
+            Assert(model.Plugins.CanInstall && !model.Home.IsLoading && model.Home.InstalledPlugins.Count == 2);
+            Assert(ReferenceEquals(openPage, model.CurrentPage) && ReferenceEquals(card, model.Home.InstalledPlugins[1]));
+            Assert(model.Navigation.Select(n => n.Key).SequenceEqual(["home", earlier + "/lifecycle", later + "/lifecycle"]));
+            Assert(model.Settings.PluginSettings.Select(p => p.Title).SequenceEqual([earlier, later]));
+            Assert(tray.Menu.Items.OfType<NativeMenuItem>().Where(m => m.Menu is not null)
+                .Select(m => m.Header).SequenceEqual([earlier, later]));
+            Assert(model.Plugins.Items.SequenceEqual(model.Home.InstalledPlugins.Select(item => item.Plugin)));
+        }
+        finally
+        {
+            foreach (var directory in data.Values) Release(directory, "initialize");
+            Pump(initialization);
+        }
+    });
 ShutdownCase("Independent plugin tray resources register, roll back and stop with their owner",
-    [("Test.Tray", "ProbePlugin"), ("Test.BadTray", "BadTrayRegistrationPlugin")], (caseHost, caseLog, _) =>
+    [("Test.Tray", "ProbePlugin"), ("Test.BadTray", "BadTrayRegistrationPlugin")], (caseHost, caseLog, _, _) =>
     {
         using var tray = new TrayService(() => { }, () => Task.CompletedTask, caseLog, disabled: true);
         Pump(caseHost.LoadWithResourcesAsync(tray.Register));
@@ -516,7 +592,7 @@ ShutdownCase("Independent plugin tray resources register, roll back and stop wit
     });
 ShutdownCase("Cancellation callback failure isolates cleanup and concurrent disposal shares its task",
     [("Test.ThrowCancel", "ThrowingCancellationPlugin"), ("Test.HealthyShutdown", "ShutdownProbePlugin")],
-    (caseHost, caseLog, data) =>
+    (caseHost, caseLog, data, _) =>
     {
         Pump(LoadLifecyclePlugins(caseHost));
         Pump(Task.WhenAll(data.Values.Select(directory => WaitForMarkerAsync(directory, "background-started"))));
@@ -530,7 +606,7 @@ ShutdownCase("Cancellation callback failure isolates cleanup and concurrent disp
     });
 ShutdownCase("Slow stop and background cleanup never dispose a live plugin and complete after release",
     [("Test.SlowStop", "DelayedStopPlugin"), ("Test.SlowBackground", "DelayedBackgroundPlugin")],
-    (caseHost, caseLog, data) =>
+    (caseHost, caseLog, data, _) =>
     {
         Pump(LoadLifecyclePlugins(caseHost));
         Pump(Task.WhenAll(data.Values.Select(directory => WaitForMarkerAsync(directory, "background-started"))));
@@ -549,7 +625,7 @@ ShutdownCase("Slow stop and background cleanup never dispose a live plugin and c
         foreach (var directory in data.Values) AssertCleaned(directory);
     });
 ShutdownCase("Initialization completing during shutdown cannot register pages and is cleaned up afterwards",
-    [("Test.LateInitialize", "DelayedInitializationPlugin")], (caseHost, caseLog, data) =>
+    [("Test.LateInitialize", "DelayedInitializationPlugin")], (caseHost, caseLog, data, _) =>
     {
         var directory = data["Test.LateInitialize"];
         var registrations = 0;

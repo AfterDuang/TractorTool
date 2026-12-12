@@ -23,7 +23,7 @@ public sealed partial class NodeEnvironmentService : IAsyncDisposable
     {
         packageRoot = AppPaths.Absolute(packageRoot);
         var installer = new NodeEnvironmentInstaller(http, processes, Path.Combine(Path.GetDirectoryName(packageRoot)!, "Cache", "Node"));
-        _service = new(packageRoot, rid, processes, log, sourceAllowed, installer.InstallAsync);
+        _service = new(packageRoot, rid, processes, log, sourceAllowed, installer);
         _service.ConfirmInstallAsync = (prompt, token) => ConfirmInstallAsync is { } confirm
             ? confirm(new(prompt.Definition, prompt.RequestedBy, prompt.IsRepair), token)
             : throw new InvalidOperationException("宿主尚未连接 Node 环境安装确认。");
@@ -32,7 +32,7 @@ public sealed partial class NodeEnvironmentService : IAsyncDisposable
     public Func<NodeInstallPrompt, CancellationToken, Task<bool>>? ConfirmInstallAsync { get; set; }
     public string Error => _service.Error;
     public bool CanCleanCache => _service.CanCleanCache;
-    public static bool IsOwnedRoot(string directory) => NodeEnvironmentStorage.IsOwnedRoot(directory);
+    public static bool IsOwnedRoot(string directory) => EnvironmentStorage<NodeEnvironmentDefinition, NodeEnvironmentPolicy>.IsOwnedRoot(directory);
     public void UpdateReferences(IReadOnlyList<NodeEnvironmentDefinition> definitions, bool complete, string error) => _service.UpdateReferences(definitions, complete, error);
     public void InvalidateReferences() => _service.InvalidateReferences();
     public IReadOnlyList<NodeEnvironmentListItem> GetEnvironments() => _service.GetEnvironments().Select(item =>

@@ -282,6 +282,8 @@ internal static class PythonEnvironmentChecks
                 await handler.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 await Throws<OperationCanceledException>(() => installation);
                 Require(handler.Calls == 1 && runner.Calls == 0);
+                Require(!Directory.EnumerateDirectories(fixture.IdentityDirectory).Any());
+                Require(PythonEnvironmentService.ReadMigrationEnvironments(fixture.PackageRoot, validatePayload: true).Count == 0);
             }
             finally
             {

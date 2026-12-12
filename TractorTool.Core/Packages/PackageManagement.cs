@@ -1,4 +1,3 @@
-using System.Text.Json;
 using TractorTool.Core.Storage;
 using TractorTool.Contracts.Packages;
 using TractorTool.Contracts;
@@ -20,16 +19,24 @@ public sealed record PackageInstallPrompt(PackageDefinition Definition, string R
 public sealed partial class ExternalPackageService
 {
     private readonly string _rid;
-    private readonly Dictionary<PackageReference, Receipt?> _pendingReceipts = [];
+    private readonly Dictionary<PackageReference, PackageReceipt?> _pendingReceipts = [];
     private PackageReferenceSnapshot _references = new([], false, "正在读取插件依赖。");
     public string SourceError
     {
-        get { lock (_gate) return string.Join("\n", new[] { _sourceError, _settingsError, _pendingReceipts.Count == 0 ? "" : "部分安装记录缺少有效资料，需对应插件提供一致的下载声明；文件已保留。" }.Where(s => s.Length != 0)); }
-        private set { _sourceError = value; }
+        get
+        {
+            lock (_gate)
+            {
+                var pending = _pendingReceipts.Count == 0 ? "" : "部分安装记录缺少有效资料，需对应插件提供一致的下载声明；文件已保留。";
+                return string.Join("\n", new[] { _storage.Error, _sources.SettingsError, pending }.Where(s => s.Length != 0));
+            }
+        }
     }
     public Func<PackageInstallPrompt, CancellationToken, Task<bool>>? ConfirmInstallAsync { get; set; }
 
-    public void UpdateReferences(PackageReferenceSnapshot snapshot)
+    public void UpdateReferences(PackageReferenceSnapshot snapshot) => UpdateReferences(snapshot, []);
+
+    internal void UpdateReferences(PackageReferenceSnapshot snapshot, IReadOnlyList<PluginDependency> legacyTools)
     {
         lock (_gate)
         {
@@ -37,7 +44,7 @@ public sealed partial class ExternalPackageService
                 { Downloads = d.Downloads?.Select(p => p.Snapshot(d.Package)).ToArray() }).ToArray() };
             if (_references.Dependencies.Select(d => d.Package).Any(HasConflictingIdentity))
                 _references = _references with { Complete = false, Error = "依赖标识或版本的大小写与已有记录冲突，请插件作者统一拼写；暂不可清理。" };
-            RestoreDeclaredInstallations();
+            RestoreDeclaredInstallations(legacyTools);
         }
         Python.UpdateReferences(snapshot.PythonEnvironments, snapshot.Complete, snapshot.Error);
         Node.UpdateReferences(snapshot.NodeEnvironments, snapshot.Complete, snapshot.Error);
@@ -53,7 +60,8 @@ public sealed partial class ExternalPackageService
     public string ReferenceError { get { lock (_gate) return _references.Complete ? "" : _references.Error; } }
 
     private bool HasConflictingIdentity(PackageReference package) => OperatingSystem.IsWindows() &&
-        _entries.Keys.Concat(_resolutions.Keys).Concat(_pendingReceipts.Keys).Concat(_references.Dependencies.Select(d => d.Package))
+        _entries.Keys.Concat(_resolutions.Keys.Select(k => k.Package)).Concat(_pendingReceipts.Keys)
+            .Concat(_references.Dependencies.Select(d => d.Package))
             .Any(other => other != package && string.Equals(other.Id, package.Id, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(other.Version, package.Version, StringComparison.OrdinalIgnoreCase));
     public IReadOnlyList<PackageListItem> GetPackages()
@@ -69,7 +77,7 @@ public sealed partial class ExternalPackageService
                     .Select(d => $"{d.PluginName} ({d.PluginId})").Distinct().Order().ToArray();
                 return new PackageListItem(key, e?.Definition, Status(key), required, e?.HasFiles == true,
                     e is { Operation: null, Preparation: null } && (e.SourceAvailable || HasDownload(key)) && e.Users.Count == 0 &&
-                        CanManageFiles(e) && !NativePackageRetention.IsRetained(e.Directory) && !_ambiguousInstallations.Contains(key) &&
+                        CanManageFiles(e) && !NativePackageRetention.IsRetained(e.Directory) && !_storage.IsAmbiguous(key) &&
                         (e.Phase != PackagePhase.Ready || e.Definition.Archives.Count != 0),
                     e is not null && CanRemove(e));
             }).ToArray();
@@ -96,7 +104,7 @@ public sealed partial class ExternalPackageService
     private bool CanRemove(Entry e, Task? operation = null) => _shutdown is null && _references.Complete && e.HasFiles &&
         !_references.Dependencies.Any(d => d.Package == e.Definition.Package) &&
         ReferenceEquals(e.Operation, operation) && e.Users.Count == 0 && e.Requests == 0 && e.Preparation is null &&
-        CanManageFiles(e) && !NativePackageRetention.IsRetained(e.Directory) && !_ambiguousInstallations.Contains(e.Definition.Package);
+        CanManageFiles(e) && !NativePackageRetention.IsRetained(e.Directory) && !_storage.IsAmbiguous(e.Definition.Package);
 
     // Preserve the API 1.3 contract for already-built plugins.
     public async Task<IPackageLease> RequestAsync(PackageReference package, string owner, CancellationToken token = default) =>
@@ -108,8 +116,8 @@ public sealed partial class ExternalPackageService
         bool supportsNativeLibraries = true)
     {
         token.ThrowIfCancellationRequested();
-        await EnsureSourceAsync(package, token, supportsNativeLibraries).ConfigureAwait(false);
-        Entry e; Task<bool> prepare;
+        var source = await EnsureSourceAsync(package, token, supportsNativeLibraries, owner).ConfigureAwait(false);
+        Entry e; Task<bool>? prepare; Task? install;
         lock (_gate)
         {
             EnsureRunning(); e = Find(package);
@@ -120,22 +128,25 @@ public sealed partial class ExternalPackageService
                 throw new InvalidOperationException("此依赖正在清理，请完成后再申请。");
             if (!e.CanValidateInstalled) RequireNotRetained(e);
             e.Requests++; e.Requested = true;
-            if (e.CanValidateInstalled && e.Operation is null) prepare = Task.FromResult(true);
-            else prepare = e.Preparation ??= StartPreparation(e, owner);
+            prepare = e.Preparation;
+            install = e.Operation;
+            if (!e.CanValidateInstalled && prepare is null && install is null)
+                prepare = e.Preparation = StartPreparation(e, owner, source);
         }
         Notify();
         try
         {
-            var accepted = await prepare.WaitAsync(token).ConfigureAwait(false);
+            var accepted = prepare is null || await prepare.WaitAsync(token).ConfigureAwait(false);
+            if (prepare is null && install is not null) await install.WaitAsync(token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (!accepted) return null;
             return await AcquireAsync(package, owner, token, supportsNativeLibraries).ConfigureAwait(false);
         }
         finally { lock (_gate) e.Requests--; Notify(); }
     }
-    private Task<bool> StartPreparation(Entry e, string owner)
+    private Task<bool> StartPreparation(Entry e, string owner, InstallSource? source)
     {
-        var source = e.Source;
+        if (source is not null) e.CacheSource(source);
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _operations.Add(completion.Task);
         _ = Task.Run(async () =>
@@ -173,43 +184,9 @@ public sealed partial class ExternalPackageService
 
     private void RestoreInstalledDefinitions()
     {
-        // The marker adds exactly one owned level for native packages. Legacy DLL/<version>
-        // remains a tool package; unknown files are never recursively adopted or deleted.
-        try
+        foreach (var (key, directory, kind) in _storage.Discover())
         {
-            if (!Directory.Exists(_root)) return;
-            foreach (var id in ReadDirectories(_root).Where(p => !Path.GetFileName(p).StartsWith('.')))
-            {
-                try
-                {
-                    if (string.Equals(Path.GetFileName(id), "uv", StringComparison.OrdinalIgnoreCase) &&
-                        PythonEnvironmentService.IsOwnedRoot(id)) continue;
-                    if (string.Equals(Path.GetFileName(id), "Node", StringComparison.OrdinalIgnoreCase) &&
-                        NodeEnvironmentService.IsOwnedRoot(id)) continue;
-                    if (string.Equals(Path.GetFileName(id), "DLL", StringComparison.OrdinalIgnoreCase) && IsNativeRoot(id))
-                    {
-                        foreach (var nativeId in ReadDirectories(id).Where(p => !Path.GetFileName(p).StartsWith('.')))
-                            RestorePackageVersions(nativeId, PackageKind.NativeLibrary);
-                    }
-                    else RestorePackageVersions(id, PackageKind.Tool);
-                }
-                catch (Exception ex)
-                {
-                    SourceError = "部分依赖目录不可读取，已保留文件：" + ex.Message;
-                    _log.Write(AppLogLevel.Warning, "Packages", SourceError, ex);
-                }
-            }
-        }
-        catch (Exception ex) { SourceError = "读取依赖安装目录失败：" + ex.Message; _log.Write("Packages", SourceError, ex); }
-    }
-
-    private void RestorePackageVersions(string id, PackageKind kind)
-    {
-        foreach (var version in ReadDirectories(id).Where(p => !Path.GetFileName(p).StartsWith('.')))
-        {
-            var directory = Path.Combine(version, _rid);
-            var key = new PackageReference(Path.GetFileName(id), Path.GetFileName(version));
-            try { RecoverReplacement(directory); }
+            try { _storage.RecoverReplacement(directory); }
             catch (Exception ex) { InvalidInstallation(key, ex); continue; }
             ReadInstalledDefinition(key, directory, kind);
         }
@@ -218,7 +195,7 @@ public sealed partial class ExternalPackageService
     // Called under _gate, before selecting an install prompt or handing out a lease.
     private void RecoverBeforeRequest(PackageReference key)
     {
-        if (_ambiguousInstallations.Contains(key)) throw new InvalidDataException("同一依赖存在多种安装目录，已保留文件，请先解决标识冲突。");
+        if (_storage.IsAmbiguous(key)) throw new InvalidDataException("同一依赖存在多种安装目录，已保留文件，请先解决标识冲突。");
         if (HasConflictingIdentity(key))
             throw new InvalidDataException("依赖标识或版本的大小写与已有记录冲突，请插件作者统一拼写。");
         _entries.TryGetValue(key, out var known);
@@ -226,8 +203,8 @@ public sealed partial class ExternalPackageService
             known.Preparation is not null || known.Requests != 0 || known.Users.Count != 0)) return;
         AppPaths.ValidateId(key.Id); AppPaths.ValidateId(key.Version);
         var definition = known?.Definition ?? DeclaredDownload(key)?.Definition(key);
-        var directory = definition is null ? PackageFiles.SafePath(_root, $"{key.Id}/{key.Version}/{_rid}") : PackageDirectory(definition);
-        if (!RecoverReplacement(directory)) return;
+        var directory = definition is null ? _storage.ToolDirectory(key) : _storage.PackageDirectory(definition);
+        if (!_storage.RecoverReplacement(directory)) return;
         ReadInstalledDefinition(key, directory, definition?.Kind ?? PackageKind.Tool);
         if (!_entries.ContainsKey(key)) RestoreDeclaredInstallations();
     }
@@ -237,20 +214,11 @@ public sealed partial class ExternalPackageService
         _entries.TryGetValue(key, out var known);
         try
         {
-            if (!HasDirectory(directory)) return;
-            var previousDirectory = _installedLocations.GetValueOrDefault(key) ?? known?.Directory;
-            if (previousDirectory is not null && !string.Equals(previousDirectory, directory,
-                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-            {
-                _ambiguousInstallations.Add(key);
-                throw new InvalidDataException("同一依赖存在多种安装目录，已保留文件，不能复用或清理。");
-            }
-            _installedLocations[key] = directory;
+            if (!PackageStorage.HasDirectory(directory)) return;
+            _storage.RegisterLocation(key, directory, known?.Directory);
             if (known is not null) known.HasFiles = true;
             _pendingReceipts[key] = null;
-            var path = PackageFiles.SafePath(directory, "receipt.json");
-            if (new FileInfo(path).Length > 65536) throw new InvalidDataException("安装记录过大。");
-            var receipt = JsonSerializer.Deserialize<Receipt>(File.ReadAllText(path)) ?? throw new InvalidDataException("安装记录为空。");
+            var receipt = PackageReceipt.Read(directory);
             _pendingReceipts[key] = receipt;
             if (receipt.Schema == 1 && receipt.Definition is null && known is null)
                 return;
@@ -263,14 +231,7 @@ public sealed partial class ExternalPackageService
                 Source = definition.Archives.Count > 0 ? new(definition) :
                     string.Equals(known?.Source?.Definition.Sha256, definition.Sha256, StringComparison.OrdinalIgnoreCase) ? known?.Source : null };
             _entries[key] = entry; _pendingReceipts.Remove(key);
-            try
-            {
-                var verified = ReadReceipt(entry)!;
-                entry.Phase = PackagePhase.Ready; entry.InstalledBytes = verified.InstalledBytes;
-                if (receipt.Schema == 1)
-                    UpgradeReceipt(directory, path, receipt with { Schema = 2, Definition = definition });
-            }
-            catch (Exception ex) { entry.Phase = PackagePhase.Failed; entry.Error = ex.Message; }
+            RestoreEntry(entry, receipt);
         }
         catch (Exception ex) { InvalidInstallation(key, ex); }
     }
@@ -281,63 +242,68 @@ public sealed partial class ExternalPackageService
         _log.Write(AppLogLevel.Warning, "Packages", "安装记录无法读取，已保留文件：" + key.Id, ex);
     }
 
-    private void RestoreDeclaredInstallations()
+    private void RestoreDeclaredInstallations(IReadOnlyList<PluginDependency>? legacyTools = null)
     {
         foreach (var key in _references.Dependencies.Select(d => d.Package).Distinct())
         {
             try
             {
                 if (_entries.ContainsKey(key) || HasConflictingIdentity(key)) continue;
-                if (DeclaredDownload(key) is not { } recipe) continue;
-                var definition = recipe.Definition(key);
-                var directory = PackageDirectory(definition);
+                var recipe = DeclaredDownload(key);
+                var definition = recipe?.Definition(key) ?? LegacyToolDefinition(key, legacyTools);
+                if (definition is null) continue;
+                var directory = _storage.PackageDirectory(definition);
                 PackageFiles.CheckPath(directory);
                 if (!Directory.Exists(directory)) continue;
                 // A damaged/missing receipt must not hide existing files or bypass repair consent.
                 var entry = new Entry(definition, directory) { HasFiles = true };
-                _entries[key] = entry; _pendingReceipts.Remove(key);
-                try
+                if (recipe is null)
                 {
-                    RecoverReplacement(directory);
-                    var receipt = ReadReceipt(entry) ?? throw new InvalidDataException("旧安装目录已不存在。");
-                    entry.Phase = PackagePhase.Ready; entry.InstalledBytes = receipt.InstalledBytes;
-                    if (receipt.Schema == 1)
-                        UpgradeReceipt(directory, PackageFiles.SafePath(directory, "receipt.json"), receipt with { Schema = 2, Definition = definition });
+                    // Persist verified tool metadata before history cleanup can discard its
+                    // only declaration. Recovery never supplies an installation source.
+                    if (ReadReceipt(entry) is not { Schema: 1, Definition: null } receipt) continue;
+                    RestoreReceipt(entry, receipt);
                 }
-                catch (Exception ex) { entry.Phase = PackagePhase.Failed; entry.Error = ex.Message; }
+                else RestoreEntry(entry);
+                _entries[key] = entry; _pendingReceipts.Remove(key);
             }
             catch (Exception ex)
             { _log.Write(AppLogLevel.Warning, "Packages", "旧依赖安装资料未恢复，文件已保留：" + key.Id, ex); }
         }
     }
 
-    private void UpgradeReceipt(string directory, string path, Receipt receipt)
+    private PackageDefinition? LegacyToolDefinition(PackageReference key, IReadOnlyList<PluginDependency>? legacyTools)
+    {
+        if (legacyTools is not { Count: > 0 } || !_pendingReceipts.TryGetValue(key, out var pending) ||
+            pending is not { Schema: 1, Definition: null }) return null;
+
+        PackageDefinition? match = null;
+        foreach (var candidate in legacyTools.Where(d => d.Package == key).SelectMany(d => d.Downloads))
+        {
+            if (candidate.Kind != PackageKind.Tool || candidate.Rid != _rid ||
+                !string.Equals(candidate.Sha256, pending.ArchiveHash, StringComparison.OrdinalIgnoreCase)) continue;
+            if (match is null) match = candidate.Definition(key);
+            else PackageDefinitions.RequireSameArtifact(match, candidate.Definition(key));
+        }
+        return match is null ? null : PackageDefinitions.Snapshot(match);
+    }
+
+    private void RestoreEntry(Entry entry, PackageReceipt? discovered = null)
     {
         try
         {
-            var temporary = PackageFiles.SafePath(directory, "receipt-" + Guid.NewGuid().ToString("N") + ".tmp");
-            try
-            {
-                File.WriteAllText(temporary, JsonSerializer.Serialize(receipt));
-                File.Move(temporary, path, true);
-            }
-            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            // Discovery already recovered the directory and read its receipt. A declaration has only a path.
+            if (discovered is null) _storage.RecoverReplacement(entry.Directory);
+            var receipt = ReadReceipt(entry, discovered) ?? throw new InvalidDataException("旧安装目录已不存在。");
+            RestoreReceipt(entry, receipt);
         }
-        catch (Exception ex)
-        {
-            // v1 is still readable. An optional metadata upgrade must not disable a valid tool.
-            SourceError = "旧安装记录暂未升级，工具仍可使用：" + ex.Message;
-            _log.Write("Packages", SourceError, ex);
-        }
+        catch (Exception ex) { entry.Phase = PackagePhase.Failed; entry.Error = ex.Message; }
     }
 
-    private string[] ReadDirectories(string path)
+    private void RestoreReceipt(Entry entry, PackageReceipt receipt)
     {
-        try { PackageFiles.CheckPath(path); return Directory.GetDirectories(path); }
-        catch (Exception ex)
-        {
-            SourceError = "部分依赖目录不可读取，已保留文件：" + ex.Message;
-            _log.Write("Packages", SourceError, ex); return [];
-        }
+        entry.Phase = PackagePhase.Ready;
+        entry.InstalledBytes = receipt.InstalledBytes;
+        if (receipt.Schema == 1) _storage.UpgradeReceipt(entry.Directory, receipt, entry.Definition);
     }
 }

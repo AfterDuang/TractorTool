@@ -14,6 +14,9 @@
 
 | 阶段 | 记录 |
 | --- | --- |
+| 宿主加载与并发 | [E168 · 插件就绪、依赖来源与任务发布（2026-12-12）](#evidence-startup-dependency-tasks) |
+| 宿主架构 | [E167 · 插件管理、数据迁移和语言环境的职责拆分（2026-12-12）](#evidence-host-service-roles) |
+| 宿主架构 | [E166 · 外部依赖服务的职责拆分（2026-12-12）](#evidence-package-service-roles) |
 | CI 检查夹具修正 | [E165 · 原生长路径、离屏窗口复用与完整回归（2026-12-12）](#evidence-ci-fixture-path-window) |
 | 宿主审查修复 | [E164 · 系统会话退出、依赖完整重验与坏环境隔离（2026-12-12）](#evidence-host-shutdown-validation-isolation) |
 | 2.0.0 发布检查修正 | [E163 · 原生归档异常断言与完整回归（2026-11-28）](#evidence-release-200-check-fix) |
@@ -203,6 +206,51 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 证据目录为 `artifacts/e119-video-icon`。首次构建因 Tee-Object 的相对日志路径随脚本 Push-Location 改变而未完成打包；改用绝对日志路径、另一个新输出目录后，Build-Plugin.ps1 引用 E117 发布 SDK 独立构建成功，build.log 记录 0 警告/0 错误。交付 `package/TractorTool.VideoExport-0.5.7.zip`；static-checks.json 核对 ZIP 11 文件、根清单、资源/许可、SHA256 和无共享 DLL 副本，380 个 SDK 原文件哈希未变。ZIP SHA256 为 `0C2BD634BF8DCF8F8AE6CFDA3A29C1174707C4A3501BE187B424C02B81B53036`。
 
 已查看 icon-preview.png 的浅深背景 24/32 像素素材，轮廓可辨且无裁切；未运行应用、检查程序、媒体处理或 UI 自动化，未安装更新/改用户数据/重建整包。真实导航与设置图标仍由用户确认；保留剪贴板插件和 IDE 并行修改。
+
+<a id="evidence-startup-dependency-tasks"></a>
+
+## E168 插件就绪、依赖来源与任务发布（2026-12-12）
+
+基于 `Dev / 31cb8a2` 和 E166、E167 工作区。未修改正式插件、Contracts/UI SDK、产品版本或目录格式。[源码入口](../README.md#阅读与修改入口)与[装载顺序](ARCHITECTURE.md#23-装载顺序与版本隔离)已同步。
+
+- 启动在后台准备服务、发现清单并加载文件，文件准备并发上限为四。插件构造与注册仍在 UI 上下文，异步初始化不再依次等待。已就绪工具可先打开，全部初始化结束后开放管理。复核后固定注册结果，按实际插入项排序，保留已通过注册的加载结果。独立夹具覆盖逆序完成、设置和托盘位置、单次界面通知异常和中途退出。
+- 宿主统一判断 SDK 主次版本和能力下限，独立脚本保留构建预检，分发夹具核对 API 上限。工具与 DLL 下载按当前版本声明，回退和待激活版本继续保护清理。复核后改为用发起共享确认的请求固定本次来源。旧工具收据经匹配的历史声明、摘要和入口校验后可升级，再清理历史并重启仍可识别该包，历史来源不授权下载。升级写盘失败沿用告警并保留旧收据，此时清理历史可能失去唯一的补全资料。
+- 公共任务整批摘要落盘后才发布，退出仍统计尚未发布的活动项。取消和收尾隔离日志异常。日志写入与内存读取分锁，进度列表更新变化行。迁移后的状态读取移到后台，保留迁移期间的同步校验与删除前复验。
+
+构建使用 `dotnet build <项目> --no-restore -m:1 -nr:false -p:UseSharedCompilation=false`，依次构建 [IndependentPlugin](../tests/IndependentPlugin/IndependentPlugin.csproj)、[TractorTool.Checks](../tests/TractorTool.Checks/TractorTool.Checks.csproj)、[TractorTool.IntegrationChecks](../tests/TractorTool.IntegrationChecks/TractorTool.IntegrationChecks.csproj) 及项目引用，均为 0 警告、0 错误。子代理按加载、兼容与依赖、任务与启动路径做静态复核。未运行检查程序、脚本夹具或真实应用。
+
+当前边界仍包括插件同步阻塞、未完成初始化对管理操作的影响、界面通知中断后该插件剩余入口可能未发布。尚无大目录迁移或高负载并发的实测耗时，待验范围见[开发台账](DEVELOPMENT.md#acceptance)。
+
+<a id="evidence-host-service-roles"></a>
+
+## E167 插件管理、数据迁移和语言环境的职责拆分（2026-12-12）
+
+基于本地 `Dev / 31cb8a2` 及 E166 工作区改动。保持公开协议、插件版本、持久化格式和数据目录布局。文件分工与源码链接见[根 README](../README.md#阅读与修改入口)。
+
+- 插件管理器保留决策、互斥和状态提交。程序目录操作归 `PluginInstallation`，插件数据的回退快照和迁移重绑归 `PluginRecoverySnapshots`。管理器在移出文件前保存操作阶段，提交安装请求后才接管暂存目录。
+- 数据根切换由 `DataRootMigration` 协调。目标归属、文件清单与复制、语言环境重建、切换后的源目录清理分别处理。清理前仍需核验目标，按清单保留未确认的文件。
+- Python 和 Node 共用新环境登记、校验与发布流程。语言安装器负责各自输入与命令，服务保留并发、引用与租约。单环境迁移独立于运行中的服务。移除两个不再需要的语言存储包装类。
+
+**检查与复核**　补充卸载、历史清理、回退在阶段保存失败后重新读取磁盘并重试的检查，扩展迁移目标混入无关临时文件、Python 发布前取消和 Node 修复失败后离线复用等用例。两位子代理静态复核后，进一步明确暂存目录的接管时机、提交前的取消检查和迁移异常的异步返回行为，复核未见阻断项。
+
+**构建证据**　拆分过程中两个语言迁移入口仍有六处旧调用触发 CS0117，已切换到共享迁移实现。按 [E166 的两条构建命令](#evidence-package-service-roles) 使用 .NET SDK 10.0.401 重建，两个检查项目及其引用的宿主均为零警告、零错误。未运行检查程序或真实窗口，未提交或推送。
+
+<a id="evidence-package-service-roles"></a>
+
+## E166 外部依赖服务的职责拆分（2026-12-12）
+
+**开发基线**　`git switch Dev` 后执行 `git merge --ff-only main`，本地 `Dev` 从 `d37e2ec` 快进到 `31cb8a2`。该提交包含 E165。[main 第 18 次工作流](https://github.com/AfterDuang/TractorTool/actions/runs/48841367415) 检查和打包通过。Core 443 项通过，运行器没有映射网络盘，相关用例跳过。发布宿主离屏集成 117 项通过，235 个宿主文件哈希不变。以上为重构前的结果。
+
+**实现**　原先分在五个文件中的 `ExternalPackageService` 同时访问来源配置、网络、磁盘和运行状态。本轮由 [来源配置](../TractorTool.Core/Packages/DependencySourceCatalog.cs)、[安装准备](../TractorTool.Core/Packages/PackageInstaller.cs)、[存储与恢复](../TractorTool.Core/Packages/PackageStorage.cs)、[收据](../TractorTool.Core/Packages/PackageReceipt.cs) 分别处理。主服务仍负责共享确认、操作登记、引用、租约和取消。启动发现复用当次收据，租约和原生包变更前仍重新读取。保留旧收据升级、分类目录互斥和修复日志恢复，公开契约及数据布局不变。
+
+**构建与复核**　以下两个项目在 .NET SDK 10.0.401 下均构建通过，零警告、零错误。两位 GPT‑6.2‑SOL/high 子代理对照基线静态复核，未发现阻断项。分类锁、收据读取和归档进度断言调整后再次复核。
+
+```powershell
+dotnet build tests/TractorTool.Checks/TractorTool.Checks.csproj --no-restore -m:1 -nr:false -p:UseSharedCompilation=false
+dotnet build tests/TractorTool.IntegrationChecks/TractorTool.IntegrationChecks.csproj --no-restore -m:1 -nr:false -p:UseSharedCompilation=false
+```
+
+现有 [NodeContractsChecks](../tests/TractorTool.Checks/NodeContractsChecks.cs) 增加历史 Python 来源移除前后、类型匹配和快照稳定性断言。[NativeArchiveChecks](../tests/TractorTool.Checks/NativeArchiveChecks.cs) 核对最后一个响应前的已下载字节和未知总量，以及两份归档的最终累计值。仅编译，未运行检查程序、真实窗口或网络安装，未提交或推送。
 
 <a id="evidence-ci-fixture-path-window"></a>
 

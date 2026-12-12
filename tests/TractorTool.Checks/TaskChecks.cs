@@ -49,6 +49,20 @@ internal static class TaskChecks
             await service.BeginShutdownAsync();
         });
 
+        Case("A failing cancellation diagnostic cannot strand a task or shutdown", async () =>
+        {
+            var path = FileFor("cancel-diagnostic");
+            var log = new TestLog { FailCancellationLog = true };
+            var service = new BackgroundTaskService(path, log);
+            using var scope = service.CreateScope("Test.CancelLog");
+            using var task = await scope.QueueAsync(Request());
+            task.Cancel();
+            var result = await task.RunAsync((_, _) => throw new Exception("must not execute"));
+            await service.BeginShutdownAsync();
+            Assert(log.CancellationLogFailed && result.State == BackgroundTaskState.Cancelled);
+            Assert(new JsonFileStore<TaskHistory>(path).Load().Tasks.Single().State == BackgroundTaskState.Cancelled);
+        });
+
         Case("A batch is visible atomically and cancelling it prevents every queued callback", async () =>
         {
             var service = new BackgroundTaskService(FileFor("batch"), new TestLog());
@@ -187,14 +201,18 @@ internal static class TaskChecks
         Case("Write failure never returns an executable unrecorded task and can be retried", async () =>
         {
             var path = FileFor("write-failure");
-            var service = new BackgroundTaskService(path, new TestLog());
+            var log = new TestLog();
+            var service = new BackgroundTaskService(path, log);
             using var scope = service.CreateScope("Test.WriteFailure");
             await service.FlushAsync();
+            (int Visible, int Active)? duringFailure = null;
+            log.OnError = () => duringFailure ??= (service.Snapshot.Count, service.ActiveCount);
             // Fail the save after initialization has read the store successfully.
             System.IO.File.Delete(path);
             Directory.CreateDirectory(path);
-            await Throws<IOException>(() => scope.QueueAsync(Request()));
-            Assert(service.Snapshot.Count == 0 && service.PersistenceError is not null);
+            var batch = Guid.NewGuid();
+            await Throws<IOException>(() => scope.QueueBatchAsync([new(batch, "first"), new(batch, "second")]));
+            Assert(duringFailure is (0, 2) && !service.HasActive && service.Snapshot.Count == 0 && service.PersistenceError is not null);
             Directory.Delete(path);
             using var task = await scope.QueueAsync(Request());
             Assert((await task.RunAsync((_, _) => Task.FromResult<string?>("result"))).State == BackgroundTaskState.Succeeded);
@@ -247,7 +265,20 @@ internal static class TaskChecks
     }
     private sealed class TestLog : IAppLog
     {
+        public bool FailCancellationLog { get; init; }
+        public bool CancellationLogFailed { get; private set; }
         public ConcurrentQueue<string> Errors { get; } = new();
-        public void Write(string source, string message, Exception? error = null) { if (error is not null) Errors.Enqueue(message); }
+        public Action? OnError { get; set; }
+        public void Write(string source, string message, Exception? error = null)
+        {
+            if (FailCancellationLog && message.EndsWith("已收到取消请求。", StringComparison.Ordinal))
+            {
+                CancellationLogFailed = true;
+                throw new IOException("fixture cancellation log failure");
+            }
+            if (error is null) return;
+            Errors.Enqueue(message);
+            OnError?.Invoke();
+        }
     }
 }

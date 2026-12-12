@@ -1,3 +1,4 @@
+using Avalonia.Threading;
 using TractorTool.Contracts.Tasks;
 using TractorTool.Core.Logging;
 using TractorTool.Core.Tasks;
@@ -10,7 +11,10 @@ internal static class TaskUiChecks
         check("Public task rows route by owner, refresh availability and keep batch cancellation scoped", () =>
         {
             var root = Path.Combine(output, "task-ui-" + Guid.NewGuid().ToString("N"));
-            var service = new BackgroundTaskService(Path.Combine(root, "tasks.json"), new AppLog(root));
+            var log = new AppLog(root);
+            var loggedOnUiThread = false;
+            log.Changed += () => { if (Dispatcher.UIThread.CheckAccess()) loggedOnUiThread = true; };
+            var service = new BackgroundTaskService(Path.Combine(root, "tasks.json"), log);
             using var archive = service.CreateScope("Fixture.Archive");
             using var images = service.CreateScope("Fixture.Images");
             var names = new Dictionary<string, string> { ["Fixture.Archive"] = "压缩工具", ["Fixture.Images"] = "图片工具" };
@@ -28,9 +32,12 @@ internal static class TaskUiChecks
                 Require(a.OpenLabel == "打开压缩工具" && b.OpenLabel == "打开图片工具");
                 a.OpenCommand.Execute(null); Require(opened == "Fixture.Archive");
                 b.OpenCommand.Execute(null); Require(opened == "Fixture.Images");
+                var imageUpdates = 0;
+                b.PropertyChanged += (_, _) => imageUpdates++;
                 available.Remove("Fixture.Images"); vm.Refresh();
-                Require(b.OpenLabel == "查看插件" && b.OpenDescription.Contains("不可用"));
+                Require(imageUpdates > 0 && b.OpenLabel == "查看插件" && b.OpenDescription.Contains("不可用"));
                 b.OpenCommand.Execute(null); Require(opened == "Fixture.Images");
+                imageUpdates = 0;
                 a.CancelBatchCommand.Execute(null);
                 foreach (var task in queuedArchive.Result)
                 {
@@ -38,8 +45,10 @@ internal static class TaskUiChecks
                     pump(cancelled); Require(cancelled.Result.State == BackgroundTaskState.Cancelled);
                 }
                 Require(service.Snapshot.Single(x => x.PluginId == "Fixture.Images").State == BackgroundTaskState.Queued);
+                Require(imageUpdates == 0 && a.Snapshot.State == BackgroundTaskState.Cancelled);
                 var completed = queuedImages.Result.RunAsync((_, _) => Task.FromResult<string?>("图片已处理"));
                 pump(completed); Require(completed.Result.State == BackgroundTaskState.Succeeded);
+                Require(!loggedOnUiThread);
             }
             finally { pump(service.BeginShutdownAsync()); }
         });

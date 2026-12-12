@@ -1,5 +1,4 @@
 using Avalonia.Controls.ApplicationLifetimes;
-using TractorTool.Contracts.Tasks;
 using TractorTool.Views;
 
 namespace TractorTool;
@@ -42,8 +41,9 @@ public partial class App
             _exitConfirmation = confirmation;
             try
             {
-                if (_tasks?.HasActive == true && _desktop?.MainWindow is MainWindow owner &&
-                    !await owner.ConfirmExitAsync(_tasks.Snapshot.Count(t => t.State is BackgroundTaskState.Queued or BackgroundTaskState.Running or BackgroundTaskState.Cancelling), confirmation.Token)) return;
+                var active = _tasks?.ActiveCount ?? 0;
+                if (active > 0 && _desktop?.MainWindow is MainWindow owner &&
+                    !await owner.ConfirmExitAsync(active, confirmation.Token)) return;
             }
             catch (OperationCanceledException) { return; }
             catch (Exception ex) { WriteHostLog("退出确认失败，保持运行。", ex); return; }

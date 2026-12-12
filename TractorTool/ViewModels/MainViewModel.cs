@@ -22,6 +22,7 @@ public partial class NavigationItem(string title, IRelayCommand openCommand, str
     public string Title { get; } = title;
     public IRelayCommand OpenCommand { get; } = openCommand;
     public string Key { get; } = key;
+    internal int PluginOrder { get; init; } = -1;
     public ToolIconKind Icon { get; } = icon;
     public string Description { get; } = description;
     public IImage? ImageSource { get; } = imageSource;
@@ -34,12 +35,10 @@ public partial class NavigationItem(string title, IRelayCommand openCommand, str
 public partial class MainViewModel : ViewModelBase, IDisposable
 {
     private readonly PluginHost _plugins;
-    private readonly TrayService? _tray;
+    private readonly PluginStartup _startup;
     private readonly AppLog _log;
     private readonly Func<Task> _exit;
     private readonly NavigationIconStore _icons;
-    private readonly PluginManager? _manager;
-    private readonly PluginPackageReferences? _packageReferences;
     private readonly IReadOnlyCollection<string> _legacyDisabled;
     private Task? _initialization;
     private readonly List<RegisteredPage> _registered = [];
@@ -74,16 +73,15 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         IReadOnlyCollection<string>? legacyDisabled = null, ExternalPackageService? packages = null, BackgroundTaskService? tasks = null,
         TrayService? tray = null)
     {
-        _plugins = plugins; _log = log; Settings = settings; _exit = exit; _manager = manager;
-        _tray = tray;
+        _plugins = plugins; _log = log; Settings = settings; _exit = exit;
+        _startup = new(paths, plugins, manager, packages, tray, log);
         _legacyDisabled = legacyDisabled ?? [];
-        if (packages is not null) _packageReferences = new(paths, manager, packages);
         _icons = new NavigationIconStore(log);
         Settings.ExitCommand = ExitCommand;
         Logs = new LogsViewModel(paths, log, new(tasks, OpenTaskPlugin,
             id => _plugins.Records.FirstOrDefault(r => r.Manifest?.Id == id)?.Name ?? id,
             id => FindTaskPluginPage(id) is not null));
-        Plugins = new PluginsViewModel(paths, plugins, ShowLogsCommand, manager, log);
+        Plugins = new PluginsViewModel(paths, ShowLogsCommand, manager, log);
         Home = new HomeViewModel(ShowPluginsCommand, new RelayCommand(() =>
         {
             ShowSettings();
@@ -128,56 +126,41 @@ public partial class MainViewModel : ViewModelBase, IDisposable
 
     private async Task LoadPluginsAsync()
     {
+        var status = await _startup.LoadAsync(_legacyDisabled, PublishPlugin);
         if (_detached) return;
-        if (_manager is not null)
+        Plugins.ManagementAvailable = _startup.ManagementAvailable;
+        Plugins.Update(_plugins.Records, _plugins.DirectoryError, _registered, Navigation);
+        if (status is not null) Plugins.OperationStatus = status;
+        Home.Update(Plugins.Items, Plugins.Summary, Plugins.DirectoryError);
+        Logs.Tasks.Refresh();
+    }
+
+    private void PublishPlugin(ReadyPlugin ready)
+    {
+        if (_detached) return;
+        // Use rows actually inserted, even if an earlier collection observer threw during publication.
+        var navigationIndex = Navigation.Count(item => item.PluginOrder <= ready.Order);
+        NavigationItem? firstPage = null;
+        _registered.AddRange(ready.Pages);
+        foreach (var page in ready.Pages)
         {
-            try
-            {
-                await Task.Run(() => { _manager.ApplyPending(); _plugins.Discover(_legacyDisabled, _manager.Snapshot); });
-            }
-            catch (Exception ex)
-            {
-                if (_detached) return;
-                Plugins.ManagementAvailable = false;
-                _plugins.Discover([], startupError: "插件管理启动失败：" + ex.Message);
-            }
             if (_detached) return;
-        }
-        _packageReferences?.SetDiscovered(_plugins.Records, _plugins.DirectoryError);
-        await _plugins.LoadWithResourcesAsync((record, plugin) =>
-        {
-            if (_detached) return null;
-            var registry = new PageRegistry(record.Manifest!.Id);
-            if (plugin is IPluginUiModule ui) ui.RegisterPages(registry);
-            if (_detached) return null;
-            var menu = _tray?.Register(record, plugin, () => !_detached);
-            if (!_detached) _registered.AddRange(registry.Pages);
-            return menu;
-        });
-        if (_detached) return;
-        if (_manager is not null && Plugins.ManagementAvailable && _plugins.DiscoveryCompleted)
-        {
-            try { await Task.Run(() => _manager.RecordLoadResults(_plugins.Records)); }
-            catch (Exception ex) { _log.Write("Plugins", "保存插件加载结果失败", ex); Plugins.OperationStatus = "插件已加载，但管理状态保存失败：" + ex.Message; }
-        }
-        if (_detached) return;
-        foreach (var page in _registered)
-        {
-            var record = _plugins.Records.Single(r => r.Manifest?.Id == page.PluginId && r.State == PluginState.Loaded);
-            var image = _icons.GetPluginIcon(record.Directory, page.Options.IconPath, page.PluginId);
+            var image = _icons.GetPluginIcon(ready.Record.Directory, page.Options.IconPath, page.PluginId);
             if (page.IsSettings)
             {
-                Settings.AddPluginPage(new(page.Title, page.Factory, Description: page.Options.Description, Icon: page.Options.Icon, ImageSource: image));
+                Settings.AddPluginPage(new(page.Title, page.Factory, Description: page.Options.Description,
+                    Icon: page.Options.Icon, ImageSource: image) { PluginOrder = ready.Order });
                 continue;
             }
             var item = new NavigationItem(page.Title, new RelayCommand(() => OpenPluginPage(page)),
-                page.PluginId + "/" + page.Id, page.Options.Icon, page.Options.Description, image);
-            Navigation.Add(item);
+                page.PluginId + "/" + page.Id, page.Options.Icon, page.Options.Description, image) { PluginOrder = ready.Order };
+            Navigation.Insert(navigationIndex++, item);
+            firstPage ??= item;
         }
-        Plugins.Update(_registered, Navigation);
-        Home.Update(Plugins.Items, Plugins.Summary, Plugins.DirectoryError);
-        Logs.Tasks.Refresh();
-        // Update the catalog without replacing a page opened while plugins were starting.
+        if (_detached) return;
+        var card = Plugins.PublishReady(ready.Order, ready.Record, firstPage);
+        Home.PublishReady(card, Plugins.Summary);
+        if (IsLogsSelected) Logs.Tasks.Refresh();
     }
 
     private void OpenPluginPage(RegisteredPage page)
@@ -357,7 +340,7 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         List<Exception>? errors = null;
         Run(Settings.ExternalTools.Dispose);
         Run(Logs.Tasks.Dispose);
-        Run(() => _packageReferences?.Dispose());
+        Run(_startup.Dispose);
         _log.Changed -= OnLogChanged;
         var previous = CurrentPage;
         Run(() => CurrentPage = null);

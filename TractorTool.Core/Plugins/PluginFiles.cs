@@ -150,6 +150,14 @@ internal static class PluginFiles
         if (Digest(source) != Digest(destination)) throw new IOException("插件数据备份校验失败。");
     }
 
+    internal static bool PathPresent(string path)
+    {
+        // A missing entry is normal during first startup; do not raise debugger first-chance exceptions.
+        if (new FileInfo(path).Attributes != (FileAttributes)(-1)) return true;
+        _ = DataDirectories.Exists(Path.GetDirectoryName(path)!);
+        return false;
+    }
+
     internal static bool DirectoryPresent(string path)
     {
         // Exists would mistake access failures for absence and allow the request to be lost.

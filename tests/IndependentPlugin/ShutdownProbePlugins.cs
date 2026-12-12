@@ -8,6 +8,7 @@ namespace IndependentPlugin;
 public class ShutdownProbePlugin : IPlugin, IPluginBackgroundService, IPluginUiModule
 {
     private PluginContext _context = null!;
+    protected string PluginId => _context.PluginId;
     private string _data = "";
     private CancellationTokenRegistration _registration;
     protected virtual bool ThrowOnCancellation => false;
@@ -29,7 +30,7 @@ public class ShutdownProbePlugin : IPlugin, IPluginBackgroundService, IPluginUiM
         Mark("initialize-completed");
     }
 
-    public void RegisterPages(IPluginPageRegistry registry)
+    public virtual void RegisterPages(IPluginPageRegistry registry)
     {
         Mark("registered");
         registry.AddNavigationPage("lifecycle", "生命周期检查", () => new TextBlock { Text = "生命周期检查夹具" });
@@ -98,4 +99,21 @@ public sealed class DelayedBackgroundPlugin : ShutdownProbePlugin
 public sealed class DelayedInitializationPlugin : ShutdownProbePlugin
 {
     protected override string DelayStage => "initialize";
+}
+
+public sealed class DelayedCatalogPlugin : ShutdownProbePlugin, IPluginTrayModule
+{
+    protected override string DelayStage => "initialize";
+
+    public DelayedCatalogPlugin() => Avalonia.Threading.Dispatcher.UIThread.VerifyAccess();
+
+    public override void RegisterPages(IPluginPageRegistry registry)
+    {
+        Avalonia.Threading.Dispatcher.UIThread.VerifyAccess();
+        base.RegisterPages(registry);
+        registry.AddSettingsPage("settings", PluginId, () => new TextBlock { Text = PluginId });
+    }
+
+    public void RegisterTrayMenu(IPluginTrayMenu menu) =>
+        menu.Add("probe", new(PluginId), _ => Task.CompletedTask);
 }

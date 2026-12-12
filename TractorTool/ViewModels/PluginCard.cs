@@ -25,6 +25,7 @@ public sealed class PluginCard : ObservableObject
     private PluginCardState _state;
     internal PluginCard(string key, PluginCardState state) { Key = key; _state = state; }
     internal string Key { get; }
+    internal int PluginOrder { get; init; }
     internal void Apply(PluginCardState state)
     {
         _state = state;

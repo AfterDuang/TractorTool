@@ -408,6 +408,26 @@ internal static class NodeEnvironmentChecks
             Require(service.GetEnvironments().Count == 0 && File.ReadAllText(legacy) == "old tool");
         });
 
+        Test("failed repairs retire only their own generation and the prior runtime reopens offline", async path =>
+        {
+            var fixture = WriteFixture(path);
+            var definition = fixture.Environment.Definition;
+            using var handler = new NoNetwork(); using var http = new HttpClient(handler);
+            await using (var service = new NodeEnvironmentService(fixture.Packages, "win-x64", http, new NoRunner(), new Log(), _ => true))
+            {
+                for (var attempt = 0; attempt < 2; attempt++)
+                {
+                    await Reject<HttpRequestException>(() => service.InstallAsync(definition.Identity));
+                    Require(Directory.GetDirectories(fixture.Identity).Single() == fixture.Generation);
+                    Require(service.GetEnvironments().Single().CanInstall);
+                }
+            }
+            await using var reopened = new NodeEnvironmentService(fixture.Packages, "win-x64", http, new NoRunner(), new Log(),
+                _ => throw new Exception("A failed repair must not force a source lookup on restart."));
+            using var lease = await reopened.TryRequestAsync(definition, "NodeFixture");
+            Require(lease?.Directory == Path.Combine(fixture.Generation, "environment") && handler.Calls == 2);
+        });
+
         Test("a trailing separator keeps installation and management on the same cache", async path =>
         {
             var fixture = WriteFixture(path);

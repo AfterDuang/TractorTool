@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Security.Cryptography;
 using System.Text.Json;
 using TractorTool.Contracts;
 using TractorTool.Contracts.Packages;
@@ -13,9 +12,8 @@ namespace TractorTool.Core.Packages;
 /// <summary>One host-owned service per data root. The host holds its data-root instance lock.</summary>
 public sealed partial class ExternalPackageService : IAsyncDisposable
 {
-    private readonly string _root;
-    private readonly HttpClient _http;
-    private readonly IProcessRunner _processes;
+    private readonly PackageStorage _storage;
+    private readonly PackageInstaller _installer;
     private readonly IAppLog _log;
     private readonly object _gate = new();
     private readonly Dictionary<PackageReference, Entry> _entries;
@@ -23,8 +21,7 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
     private readonly HashSet<Task> _operations = [];
     private Task? _shutdown;
     private readonly Task _recovery;
-    private const string WorkMarker = "TractorTool.PackageWork.v1";
-    private const string RepairMarker = "TractorTool.PackageRepair.v1";
+
     public event Action? Changed;
     public PythonEnvironmentService Python { get; }
     public NodeEnvironmentService Node { get; }
@@ -32,16 +29,18 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
     public ExternalPackageService(string root, string rid, HttpClient http, IProcessRunner processes, IAppLog log,
         IEnumerable<PackageDefinition>? definitions = null, string? sourcesFile = null)
     {
-        _root = AppPaths.Absolute(root); PackageFiles.CheckPath(_root);
-        _http = http; _processes = processes; _log = log;
+        root = AppPaths.Absolute(root);
+        PackageFiles.CheckPath(root);
+        _log = log;
         _rid = rid;
-        _sourcesFile = AppPaths.Absolute(sourcesFile ?? Path.Combine(_root, ".sources.json"));
-        LoadSources();
+        _storage = new(root, rid, log);
+        _installer = new(http, processes);
+        _sources = new(sourcesFile ?? Path.Combine(root, ".sources.json"), log);
         var supplied = (definitions ?? []).Select(PackageDefinitions.Snapshot).Where(d => d.Rid == rid).ToArray();
         _entries = [];
         foreach (var d in supplied)
         {
-            var entry = new Entry(d, PackageDirectory(d));
+            var entry = new Entry(d, _storage.PackageDirectory(d));
             if (!_entries.TryAdd(d.Package, entry)) throw new InvalidDataException("外部工具目录重复。");
             entry.Source = new(d);
             entry.HasFiles = Directory.Exists(entry.Directory);
@@ -55,11 +54,11 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
             catch (Exception ex) { entry.Phase = PackagePhase.Failed; entry.Error = ex.Message; }
         }
         RestoreInstalledDefinitions();
-        Python = new(_root, rid, http, processes, log, IsPythonSourceAllowed);
+        Python = new(root, rid, http, processes, log, IsPythonSourceAllowed);
         Python.Changed += Notify;
-        Node = new(_root, rid, http, processes, log, IsNodeSourceAllowed);
+        Node = new(root, rid, http, processes, log, IsNodeSourceAllowed);
         Node.Changed += Notify;
-        _recovery = Task.Run(RecoverWork);
+        _recovery = Task.Run(_storage.RecoverWork);
         _operations.Add(_recovery);
     }
 
@@ -74,12 +73,11 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
     // Caller cancellation only cancels waiting. Explicit CancelInstall cancels the shared transfer for all waiters.
     public async Task InstallAsync(PackageReference package, CancellationToken cancellationToken = default)
     {
-        await EnsureSourceAsync(package, cancellationToken).ConfigureAwait(false);
-        await InstallAsync(package, cancellationToken, repair: false).ConfigureAwait(false);
+        var source = await EnsureSourceAsync(package, cancellationToken).ConfigureAwait(false);
+        await InstallAsync(package, cancellationToken, repair: false, source).ConfigureAwait(false);
     }
 
-    private Task InstallAsync(PackageReference package, CancellationToken cancellationToken, bool repair,
-        InstallSource? approvedSource = null)
+    private Task InstallAsync(PackageReference package, CancellationToken cancellationToken, bool repair, InstallSource? source)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Task task;
@@ -87,7 +85,8 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
         {
             EnsureRunning(); var e = Find(package);
             if (e.Phase == PackagePhase.Ready && e.Operation is null) return Task.CompletedTask;
-            var source = approvedSource ?? e.Source ?? throw new NotSupportedException("插件尚未提供此包版本的安装资料。");
+            if (!repair && e.Preparation is { } pending) return JoinPreparationAsync(pending, cancellationToken);
+            if (source is null) throw new NotSupportedException("插件尚未提供此包版本的安装资料。");
             var definition = source.Definition;
             _ = DeclaredDownload(package, definition);
             if (e.Operation is null)
@@ -96,6 +95,7 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
                 RequireOwnedFiles(e);
                 RequireNotRetained(e);
                 if (e.Users.Count != 0) throw new InvalidOperationException("依赖仍被使用，不能重新安装。");
+                e.CacheSource(source);
                 e.InstallCancellation = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
                 e.Phase = PackagePhase.Downloading; e.RetryValidation = false; e.Error = ""; e.Downloaded = 0; e.Total = null;
                 e.Operation = StartOperation(async () =>
@@ -109,6 +109,12 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
         }
         Notify();
         return task.WaitAsync(cancellationToken);
+
+        static async Task JoinPreparationAsync(Task<bool> pending, CancellationToken token)
+        {
+            if (!await pending.WaitAsync(token).ConfigureAwait(false))
+                throw new OperationCanceledException("已取消依赖安装。");
+        }
     }
 
     public void CancelInstall(PackageReference package)
@@ -147,14 +153,14 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
 
     private bool TryRemoveFiles(Entry e, Task operation)
     {
-        _ = PackageDirectory(e.Definition);
+        _ = _storage.PackageDirectory(e.Definition);
         RequireNotRetained(e);
-        RecoverReplacement(e.Directory);
+        _storage.RecoverReplacement(e.Directory);
         PackageFiles.CheckPath(e.Directory);
         if (Directory.Exists(e.Directory))
         {
             RequireOwnedFiles(e);
-            var trash = NewWorkDirectory();
+            var trash = _storage.NewWorkDirectory();
             try
             {
                 lock (_gate)
@@ -165,9 +171,9 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
                     Directory.Move(e.Directory, Path.Combine(trash, "removed"));
                     e.HasFiles = false;
                 }
-                PackageFiles.DeleteOwnedTree(_root, trash, "owner.txt");
+                _storage.DeleteWork(trash);
             }
-            finally { Cleanup(trash); }
+            finally { _storage.Cleanup(trash); }
         }
         lock (_gate) e.HasFiles = false;
         return true;
@@ -194,14 +200,7 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
                 {
                     using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _stopping.Token);
                     var receipt = ReadReceipt(e) ?? throw new InvalidDataException("工具安装记录缺失。");
-                    foreach (var (name, tool) in e.Definition.Tools)
-                    {
-                        linked.Token.ThrowIfCancellationRequested();
-                        var path = PackageFiles.SafePath(e.Directory, tool.Path);
-                        if (!string.Equals(await HashAsync(path, linked.Token), receipt.Tools[name], StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("工具文件校验失败，请在外部依赖设置中重新安装。");
-                    }
-                    if (e.Definition.Kind == PackageKind.NativeLibrary)
-                        await NativePackageIntegrity.ValidateAsync(e.Directory, e.Definition, receipt.ManifestHash!, linked.Token).ConfigureAwait(false);
+                    await receipt.VerifyContentAsync(e.Directory, e.Definition, linked.Token).ConfigureAwait(false);
                     linked.Token.ThrowIfCancellationRequested();
                     lock (_gate)
                     {
@@ -251,18 +250,6 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
         IReadOnlyList<NodeEnvironmentDefinition> nodeEnvironments, IProcessRunner nodeProcesses) =>
         new(this, owner, allowed, stoppingToken, supportsNativeLibraries, pythonEnvironments, pythonProcesses, nodeEnvironments, nodeProcesses);
 
-    internal bool IsPythonSourceAllowed(string source)
-    {
-        lock (_gate) return _settingsError.Length == 0 && _sources.Any(s => s.Kind == DependencySourceKind.PythonIndex &&
-            DependencySource.IndexUri(s.Url).AbsoluteUri == source);
-    }
-
-    internal bool IsNodeSourceAllowed(string source)
-    {
-        lock (_gate) return _settingsError.Length == 0 && _sources.Any(s => s.Kind == DependencySourceKind.NpmRegistry &&
-            NodeEnvironmentDefinitions.RegistryUri(s.Url).AbsoluteUri == source);
-    }
-
     private Task StartOperation(Func<Task> action, Entry e, Func<PackagePhase>? failurePhase = null)
     {
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -301,193 +288,56 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(callerToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(15));
         var token = timeout.Token;
-        var work = NewWorkDirectory();
+        var work = _storage.NewWorkDirectory();
         try
         {
-            _ = PackageDirectory(definition);
-            RecoverReplacement(e.Directory, work);
+            _ = _storage.PackageDirectory(definition);
+            _storage.RecoverReplacement(e.Directory, work);
             if (!replace && Directory.Exists(e.Directory)) throw new IOException("该版本目录已存在但未通过检查，请先确认修复。");
             var staging = Path.Combine(work, "content");
-            var installedBytes = await PreparePackageContentAsync(e, definition, work, staging, token).ConfigureAwait(false);
-            Dictionary<string, string> hashes = [];
-            foreach (var (name, tool) in definition.Tools)
-            {
-                var path = PackageFiles.SafePath(staging, tool.Path);
-                if (!File.Exists(path)) throw new InvalidDataException($"工具包缺少 {name}。");
-                // Missing arguments retain compatibility with existing plugin declarations and installed receipts.
-                var result = await _processes.RunAsync(new(path, tool.Arguments ?? ["-version"]) { Timeout = TimeSpan.FromSeconds(15), OutputLimit = 16384 }, token);
-                var output = tool.Output == "stderr" ? result.StandardError : result.StandardOutput;
-                var truncated = tool.Output == "stderr" ? result.StandardErrorTruncated : result.StandardOutputTruncated;
-                if (result.ExitCode != 0 || truncated || !output.Replace("\r\n", "\n").StartsWith(
-                    tool.VersionPrefix.Replace("\r\n", "\n"), StringComparison.Ordinal))
-                    throw new InvalidDataException($"{name} 版本检查失败。");
-                hashes[name] = await HashAsync(path, token);
-            }
-            var manifestHash = definition.Kind == PackageKind.NativeLibrary
-                ? await NativePackageIntegrity.WriteAsync(staging, definition, token).ConfigureAwait(false) : null;
-            await File.WriteAllTextAsync(Path.Combine(staging, "receipt.json"), JsonSerializer.Serialize(
-                new Receipt(manifestHash is null ? 2 : definition.Archives.Count == 0 ? 3 : 4,
-                    definition.Sha256, hashes, installedBytes, definition, manifestHash)), token);
+            var installedBytes = await _installer.PrepareAsync(definition, work, staging,
+                phase => SetState(e, phase), (downloaded, total, notify) =>
+                {
+                    lock (_gate) { e.Downloaded = downloaded; e.Total = total; }
+                    if (notify) Notify();
+                }, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             PackageFiles.CheckPath(e.Directory);
-            PreparePackageParent(definition, work);
+            _storage.PreparePackageParent(definition, work);
             RequireOwnedFiles(e);
-            if (replace && HasDirectory(e.Directory)) ReplacePackage(work, staging, e.Directory);
-            else Directory.Move(staging, e.Directory);
+            _storage.Commit(work, staging, e.Directory, replace);
             lock (_gate) { e.Definition = definition; e.InstalledBytes = installedBytes; e.HasFiles = true; e.OwnershipConfirmed = true; }
             SetState(e, PackagePhase.Ready);
         }
         catch (OperationCanceledException ex) when (!callerToken.IsCancellationRequested)
         { throw new TimeoutException("工具下载或验证超时，请重试。", ex); }
-        finally { Cleanup(work); }
+        finally { _storage.Cleanup(work); }
     }
 
-    private static string ReplacementDirectory(string directory) =>
-        PackageFiles.SafePath(Path.GetDirectoryName(directory)!, ".repair-" + Path.GetFileName(directory));
-
-    private void ReplacePackage(string work, string staging, string directory)
+    private PackageReceipt? ReadReceipt(Entry e, PackageReceipt? discovered = null)
     {
-        // Publish a complete transaction before moving the installed directory. Ordinary
-        // .work cleanup can then never discard the only copy of the previous installation.
-        var prepared = Path.Combine(work, "replacement");
-        Directory.CreateDirectory(prepared);
-        File.WriteAllText(Path.Combine(prepared, "owner.txt"), RepairMarker);
-        Directory.Move(staging, Path.Combine(prepared, "incoming"));
-        var transaction = ReplacementDirectory(directory);
-        Directory.Move(prepared, transaction);
-        try
-        {
-            Directory.Move(directory, Path.Combine(transaction, "previous"));
-            Directory.Move(Path.Combine(transaction, "incoming"), directory);
-        }
-        catch
-        {
-            RecoverReplacement(directory, work);
-            throw;
-        }
-        try { RetireReplacement(transaction, work); }
-        catch (Exception ex) { _log.Write(AppLogLevel.Warning, "Packages", "新安装已就绪，旧目录将在下次启动时清理。", ex); }
-    }
-
-    private bool RecoverReplacement(string directory, string? work = null)
-    {
-        var transaction = ReplacementDirectory(directory);
-        if (!HasDirectory(transaction)) return false;
-        if (NativePackageRetention.IsRetained(directory))
-            throw new InvalidOperationException("运行库已为当前进程保留，请退出软件后再恢复安装。");
-        var marker = new FileInfo(PackageFiles.SafePath(transaction, "owner.txt"));
-        if (!marker.Exists || marker.Length != RepairMarker.Length || File.ReadAllText(marker.FullName) != RepairMarker)
-            throw new InvalidDataException("修复暂存目录身份不明，已保留原文件。");
-        var previous = PackageFiles.SafePath(transaction, "previous");
-        if (HasDirectory(previous))
-        {
-            if (!HasDirectory(directory))
-                Directory.Move(previous, directory); // Interrupted between renames. Restore before reading the receipt.
-            else if (HasDirectory(PackageFiles.SafePath(transaction, "incoming")))
-                throw new IOException("修复目标被其他文件占用，已保留原安装与替代包。");
-        }
-        RetireReplacement(transaction, work ?? NewWorkDirectory());
-        return true;
-    }
-
-    private static bool HasDirectory(string directory)
-    {
-        PackageFiles.CheckPath(directory);
-        var attributes = new FileInfo(directory).Attributes;
-        if (attributes == (FileAttributes)(-1)) return false;
-        if (!attributes.HasFlag(FileAttributes.Directory)) throw new IOException("工具目录被文件占用：" + directory);
-        return true;
-    }
-
-    private static void RetireReplacement(string transaction, string work) =>
-        Directory.Move(transaction, Path.Combine(work, Guid.NewGuid().ToString("N")));
-
-    private string NewWorkDirectory()
-    {
-        var work = PackageFiles.SafePath(_root, ".work/" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(work);
-        File.WriteAllText(Path.Combine(work, "owner.txt"), WorkMarker);
-        return work;
-    }
-    private void RecoverWork()
-    {
-        try
-        {
-            var parent = PackageFiles.SafePath(_root, ".work");
-            if (!Directory.Exists(parent)) return;
-            // Request-side journal recovery can retire more directories while this scan is running.
-            string[] candidates;
-            lock (_gate) candidates = Directory.GetDirectories(parent);
-            foreach (var work in candidates)
-            {
-                if (!Guid.TryParseExact(Path.GetFileName(work), "N", out _)) continue;
-                try
-                {
-                    var marker = PackageFiles.SafePath(work, "owner.txt");
-                    if (File.Exists(marker) && new FileInfo(marker).Length == WorkMarker.Length && File.ReadAllText(marker) == WorkMarker)
-                        PackageFiles.DeleteOwnedTree(_root, work, "owner.txt");
-                }
-                catch (Exception ex) { _log.Write("Packages", "保留无法恢复的工具暂存目录：" + work, ex); }
-            }
-        }
-        catch (Exception ex) { _log.Write("Packages", "检查工具暂存目录失败", ex); }
-    }
-    private void Cleanup(string work)
-    {
-        try { PackageFiles.DeleteOwnedTree(_root, work, "owner.txt"); }
-        catch (Exception ex) { _log.Write("Packages", "工具临时目录清理失败，保留供排查：" + work, ex); }
-    }
-    private static async Task<string> HashAsync(string path, CancellationToken token)
-    {
-        PackageFiles.CheckPath(path);
-        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
-        return Convert.ToHexString(await SHA256.HashDataAsync(file, token)).ToLowerInvariant();
-    }
-    private Receipt? ReadReceipt(Entry e)
-    {
-        var receipt = ReadReceiptIdentity(e);
-        if (receipt is null) return null;
-        foreach (var (name, tool) in e.Definition.Tools)
-            if (!receipt.Tools.TryGetValue(name, out var hash) || hash is null || hash.Length != 64 || !hash.All(Uri.IsHexDigit) ||
-                !IsRegularFile(PackageFiles.SafePath(e.Directory, tool.Path))) throw new InvalidDataException("工具文件缺失或安装记录无效。");
-        if (receipt.Schema is 3 or 4)
-            NativePackageIntegrity.ValidateReceiptMetadata(e.Directory, receipt.ManifestHash!);
+        var receipt = discovered is null ? ReadReceiptIdentity(e) : ConfirmOwnership(e, discovered);
+        receipt?.ValidatePayloadMetadata(e.Directory, e.Definition);
         return receipt;
     }
 
     // Receipt identity establishes ownership even when the payload needs repair; never cache it across mutations.
-    private Receipt? ReadReceiptIdentity(Entry e)
+    private PackageReceipt? ReadReceiptIdentity(Entry e)
     {
         lock (_gate) e.OwnershipConfirmed = false;
-        var hasFiles = HasDirectory(e.Directory);
+        var hasFiles = PackageStorage.HasDirectory(e.Directory);
         lock (_gate) e.HasFiles = hasFiles;
         if (!hasFiles) return null;
-        var path = PackageFiles.SafePath(e.Directory, "receipt.json");
-        if (!IsRegularFile(path) || new FileInfo(path).Length > 65536) throw new InvalidDataException("工具安装记录缺失或过大。");
-        var receipt = JsonSerializer.Deserialize<Receipt>(File.ReadAllText(path));
-        if (receipt is null || receipt.Schema is not (1 or 2 or 3 or 4) || !string.Equals(receipt.ArchiveHash, e.Definition.Sha256, StringComparison.OrdinalIgnoreCase) || receipt.Tools is null ||
-            receipt.Tools.Count != e.Definition.Tools.Count || receipt.InstalledBytes <= 0 || receipt.InstalledBytes > 1024L * 1024 * 1024)
-            throw new InvalidDataException("工具安装记录与目录不符。");
-        if ((e.Definition.Kind == PackageKind.NativeLibrary) != (receipt.Schema is 3 or 4) ||
-            (e.Definition.Archives.Count != 0) != (receipt.Schema == 4))
-            throw new InvalidDataException("依赖类型与安装记录版本不符。");
-        if (receipt.Schema >= 2)
-        {
-            var definition = receipt.Definition ?? throw new InvalidDataException("安装记录缺少工具资料。");
-            PackageDefinitions.Validate(definition);
-            RequireSameArtifact(e.Definition, definition);
-        }
-        if (receipt.Schema is 3 or 4 && (receipt.ManifestHash is not { Length: 64 } || !receipt.ManifestHash.All(Uri.IsHexDigit)))
-            throw new InvalidDataException("运行库安装记录缺少有效的载荷摘要，无法确认目录归属。");
+        return ConfirmOwnership(e, PackageReceipt.Read(e.Directory));
+    }
+
+    private PackageReceipt ConfirmOwnership(Entry e, PackageReceipt receipt)
+    {
+        receipt.ValidateIdentity(e.Definition);
         lock (_gate) e.OwnershipConfirmed = true;
         return receipt;
     }
-    private static bool IsRegularFile(string path)
-    {
-        // Exists hides access errors; preserve them so an unreadable file is not classified as missing.
-        var attributes = new FileInfo(path).Attributes;
-        return attributes != (FileAttributes)(-1) && (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0;
-    }
+
     private static void RequireNotRetained(Entry e)
     {
         if (NativePackageRetention.IsRetained(e.Directory))
@@ -571,14 +421,18 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
         public CancellationTokenSource? InstallCancellation;
         public InstallSource? Source;
         public bool SourceAvailable => Source is not null;
+        public void CacheSource(InstallSource source)
+        {
+            Source = source;
+            if (!HasFiles) Definition = source.Definition;
+        }
         public bool HasFiles;
         public bool OwnershipConfirmed;
         public bool Requested;
         public int Requests;
         public Task<bool>? Preparation;
     }
-    private sealed record Receipt(int Schema, string ArchiveHash, Dictionary<string, string> Tools, long InstalledBytes,
-        PackageDefinition? Definition = null, string? ManifestHash = null);
+
     private sealed class Lease(string directory, IReadOnlyDictionary<string, string> tools,
         IReadOnlyDictionary<string, string> libraries, Action release, Action retain, Action notify) : IPackageLease
     {

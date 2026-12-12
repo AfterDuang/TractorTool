@@ -12,13 +12,15 @@ public sealed record LogSnapshot(IReadOnlyList<LogEntry> Entries, long UnreadErr
 
 public sealed class AppLog : IAppLog
 {
-    private readonly object _gate = new();
+    private readonly object _writeGate = new();
+    private readonly object _stateGate = new();
     private readonly Queue<LogEntry> _recent = new();
     private readonly LogFileWriter _files;
     private long _sequence, _errors, _acknowledged;
-    public string FilePath { get { lock (_gate) return _files.FilePath; } }
+    private string? _writeError;
+    public string FilePath { get { lock (_writeGate) return _files.FilePath; } }
     public static string RetentionDescription => LogFileWriter.RetentionDescription;
-    public string? WriteError { get; private set; }
+    public string? WriteError { get { lock (_stateGate) return _writeError; } }
     public event Action? Changed;
 
     public AppLog(string directory) : this(directory, pruneFiles: true) { }
@@ -35,46 +37,53 @@ public sealed class AppLog : IAppLog
     public void Write(AppLogLevel level, string source, string message, Exception? error = null)
     {
         if (!Enum.IsDefined(level)) throw new ArgumentOutOfRangeException(nameof(level));
-        lock (_gate)
+        var detail = error?.ToString();
+        // Serialize writers in file order, but keep snapshots and acknowledgements independent of disk I/O.
+        lock (_writeGate)
         {
-            var entry = Append(level, source, message, error?.ToString());
+            var entry = Create(level, source, message, detail);
+            LogEntry? notice = null;
+            string? failure = null;
             try
             {
                 if (_files.Write(entry.Text, entry.Timestamp) is { } warning)
                 {
-                    var notice = Append(AppLogLevel.Warning, "Logging", "旧日志清理未完成，磁盘保留上限暂无法保证；下次滚动文件或日期变化时重试。", warning);
+                    notice = Create(AppLogLevel.Warning, "Logging", "旧日志清理未完成，磁盘保留上限暂无法保证；下次滚动文件或日期变化时重试。", warning);
                     _files.Write(notice.Text, notice.Timestamp);
                 }
-                WriteError = null;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failure = ex.Message; }
+            lock (_stateGate)
             {
-                // Surface a failed sink without recursively writing to that same sink.
-                if (WriteError != ex.Message) Append(AppLogLevel.Error, "Logging", "日志文件写入失败；当前记录暂存于内存。", ex.Message);
-                WriteError = ex.Message;
+                Append(entry);
+                if (notice is not null) Append(notice);
+                if (failure is not null && _writeError != failure)
+                    Append(Create(AppLogLevel.Error, "Logging", "日志文件写入失败；当前记录暂存于内存。", failure));
+                _writeError = failure;
             }
         }
         Notify();
     }
 
-    private LogEntry Append(AppLogLevel level, string source, string message, string? detail)
+    private LogEntry Create(AppLogLevel level, string source, string message, string? detail) =>
+        new(++_sequence, DateTimeOffset.Now, level, source, message, detail);
+
+    private void Append(LogEntry entry)
     {
-        var entry = new LogEntry(++_sequence, DateTimeOffset.Now, level, source, message, detail);
         _recent.Enqueue(entry);
         while (_recent.Count > 300) _recent.Dequeue();
-        if (level == AppLogLevel.Error) _errors++;
-        return entry;
+        if (entry.Level == AppLogLevel.Error) _errors++;
     }
 
     public LogSnapshot Snapshot()
     {
-        lock (_gate) return new(_recent.ToArray(), _errors - _acknowledged, WriteError);
+        lock (_stateGate) return new(_recent.ToArray(), _errors - _acknowledged, _writeError);
     }
 
     // Acknowledge everything collected so far, including hidden or paused records.
     public void AcknowledgeErrors()
     {
-        lock (_gate) _acknowledged = _errors;
+        lock (_stateGate) _acknowledged = _errors;
         Notify();
     }
 

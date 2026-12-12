@@ -29,78 +29,18 @@ public sealed class PluginHost(AppPaths paths, HostCompatibility compatibility, 
     private Task? _loadTask;
     private Task? _disposeTask;
     private bool _disposed;
-    public List<PluginRecord> Records { get; } = [];
-    public string? DirectoryError { get; private set; }
-    public bool DiscoveryCompleted { get; private set; }
+    private volatile PluginDiscovery _discovery = new();
+    public IReadOnlyList<PluginRecord> Records => _discovery.Records;
+    public string? DirectoryError => _discovery.DirectoryError;
+    public bool DiscoveryCompleted => _discovery.Completed;
 
     public void Discover(IReadOnlyCollection<string> disabled, IReadOnlyList<ManagedPlugin>? managed = null, string? startupError = null)
     {
         if (_loadTask is not null || _disposed) throw new InvalidOperationException("插件变更需重启生效。");
-        Records.Clear();
-        DirectoryError = null;
-        DiscoveryCompleted = false;
-        if (startupError is not null) { DirectoryError = startupError; log.Write(AppLogLevel.Error, "Plugins", startupError); return; }
-        try
-        {
-            ManifestValidator.CheckNoLinks(paths.PluginRoot);
-            System.IO.Directory.CreateDirectory(paths.PluginRoot);
-            // Report inability to install at the actual AppRoot; never redirect into DataRoot.
-            var probe = Path.Combine(paths.PluginRoot, ".write-test-" + Guid.NewGuid().ToString("N"));
-            try { using var file = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { DirectoryError = $"插件目录不可写：{paths.PluginRoot}；{ex.Message}"; }
-            foreach (var idDirectory in System.IO.Directory.GetDirectories(paths.PluginRoot).Where(p => !Path.GetFileName(p).StartsWith('.')))
-            {
-                try
-                {
-                    ManifestValidator.CheckNoLinks(idDirectory);
-                    var selection = managed?.FirstOrDefault(p => p.Id.Equals(Path.GetFileName(idDirectory), StringComparison.OrdinalIgnoreCase));
-                    if (selection is not null)
-                    {
-                        if (selection.ActiveVersion is not null)
-                        {
-                            var versionDirectory = Path.Combine(idDirectory, selection.ActiveVersion);
-                            ReadRecord(versionDirectory, selection.Enabled ? [] : [selection.Id]);
-                            if (selection.Error.Length != 0)
-                            {
-                                if (selection.Pending?.Kind == PluginChangeKind.CleanHistory)
-                                    log.Write(AppLogLevel.Error, "Plugins", selection.Id + " · " + selection.Error);
-                                else
-                                {
-                                    Records[^1].State = PluginState.Failed;
-                                    Records[^1].Detail = selection.Error;
-                                }
-                            }
-                        }
-                    }
-                    else foreach (var versionDirectory in System.IO.Directory.GetDirectories(idDirectory)) ReadRecord(versionDirectory, disabled);
-                }
-                catch (Exception ex) { Records.Add(new(idDirectory, null, PluginState.Invalid, ex.Message)); }
-            }
-            DiscoveryCompleted = true;
-        }
-        catch (Exception ex) { DirectoryError = $"无法访问插件目录 {paths.PluginRoot}：{ex.Message}"; }
-        foreach (var group in Records.Where(r => r.Manifest is not null).GroupBy(r => r.Manifest!.Id, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
-            foreach (var record in group) { record.State = PluginState.Duplicate; record.Detail = "同一 ID 有多个候选版本；M1 不猜测活动版本，请仅保留一个。"; }
-        foreach (var record in Records) log.Write(record.State switch
-        {
-            PluginState.Invalid or PluginState.Duplicate or PluginState.Failed => AppLogLevel.Error,
-            PluginState.Incompatible => AppLogLevel.Warning,
-            _ => AppLogLevel.Info
-        }, "Plugins", record.Summary);
-        if (DirectoryError is not null) log.Write(AppLogLevel.Error, "Plugins", DirectoryError);
-    }
-
-    private void ReadRecord(string directory, IReadOnlyCollection<string> disabled)
-    {
-        try
-        {
-            var manifest = ManifestValidator.Read(directory);
-            var issue = compatibility.Check(manifest);
-            var isDisabled = disabled.Contains(manifest.Id, StringComparer.OrdinalIgnoreCase);
-            Records.Add(new(directory, manifest, isDisabled ? PluginState.Disabled : issue is null ? PluginState.Discovered : PluginState.Incompatible,
-                isDisabled ? "已禁用，未执行程序集。" : issue ?? "清单校验通过"));
-        }
-        catch (Exception ex) { Records.Add(new(directory, null, PluginState.Invalid, ex.Message)); }
+        var discovery = new PluginDiscovery();
+        discovery.Scan(paths, compatibility, log, disabled, managed, startupError);
+        _discovery = discovery;
+        discovery.Report(log);
     }
 
     /// <param name="register">Host UI validates into a staging registry and commits atomically.</param>
@@ -109,6 +49,9 @@ public sealed class PluginHost(AppPaths paths, HostCompatibility compatibility, 
 
     /// <summary>Registration resources stop with the plugin and finish before its instance is disposed.</summary>
     public Task LoadWithResourcesAsync(Func<PluginRecord, IPlugin, IAsyncDisposable?> register)
+        => LoadWithResourcesAsync(register, null);
+
+    public Task LoadWithResourcesAsync(Func<PluginRecord, IPlugin, IAsyncDisposable?> register, Action<PluginRecord>? loaded)
     {
         TaskCompletionSource completion;
         lock (_lifecycleGate)
@@ -119,95 +62,107 @@ public sealed class PluginHost(AppPaths paths, HostCompatibility compatibility, 
             _loadTask = completion.Task;
         }
         // Preserve the caller's UI context for initialization/registration without holding a lock.
-        _ = CompleteAsync(LoadCoreAsync(register), completion);
+        _ = CompleteAsync(LoadCoreAsync(register, loaded), completion);
         return completion.Task;
     }
 
-    private async Task LoadCoreAsync(Func<PluginRecord, IPlugin, IAsyncDisposable?> register)
+    private async Task LoadCoreAsync(Func<PluginRecord, IPlugin, IAsyncDisposable?> register, Action<PluginRecord>? loaded)
     {
-        foreach (var record in Records.Where(r => r.State == PluginState.Discovered).ToArray())
+        // Limit concurrent disk walks only. A plugin awaiting its own work holds no preparation slot.
+        using var scans = new SemaphoreSlim(4);
+        using var registrations = new SemaphoreSlim(1);
+        var candidates = Records.Where(r => r.State == PluginState.Discovered).ToArray();
+        await Task.WhenAll(candidates.Select(LoadOneAsync));
+
+        async Task LoadOneAsync(PluginRecord record)
         {
-            if (Volatile.Read(ref _disposed)) break;
+            var manifest = record.Manifest!;
             PluginLifetime? lifetime = null;
             try
             {
-                var manifest = record.Manifest!;
-                var path = ManifestValidator.EntryPath(manifest, record.Directory);
-                if (!File.Exists(path)) throw new FileNotFoundException("找不到入口程序集", path);
-                foreach (var file in PluginFiles.Files(record.Directory))
-                    PluginAssemblyPolicy.ValidatePluginFile(file, manifest);
-                var assembly = new PluginLoadContext(path, record.Directory).LoadFromAssemblyPath(path);
-                if (assembly.GetReferencedAssemblies().Any(a => PluginAssemblyPolicy.IsHostInternal(a.Name)))
-                    throw new InvalidDataException("插件引用了宿主或 Core；只允许依赖公开 Contracts/UI SDK。");
-                var type = assembly.GetType(manifest.EntryType, throwOnError: true)!;
-                if (!typeof(IPlugin).IsAssignableFrom(type) || type.IsAbstract) throw new InvalidDataException("入口类型必须实现 IPlugin。");
-                var plugin = (IPlugin)Activator.CreateInstance(type)!;
+                await scans.WaitAsync();
+                PluginPreparation prepared;
+                try
+                {
+                    if (Volatile.Read(ref _disposed)) return;
+                    prepared = await Task.Run(() => PluginPreparation.Read(record, paths, compatibility.Rid));
+                }
+                finally { scans.Release(); }
+
+                if (Volatile.Read(ref _disposed)) return;
+                var plugin = (IPlugin)Activator.CreateInstance(prepared.EntryType)!;
                 lifetime = new(manifest.Id, plugin, log, startProcess ?? (_ =>
                     throw new PlatformNotSupportedException("当前平台尚未提供受管理的工具进程适配器。")));
                 lock (_lifecycleGate) _instances.Add(lifetime);
                 var token = lifetime.Stopping.Token;
                 lifetime.Packages = packages?.CreateScope(manifest.Id, manifest.Dependencies.Select(d => d.Package).ToArray(), token,
-                    supportsNativeLibraries: HostCompatibility.SupportsApi(manifest.ApiVersion, 8),
-                    pythonEnvironments: manifest.PythonEnvironments.Select(d =>
-                        Packages.Python.PythonEnvironmentDefinitions.Snapshot(d, manifest.Id, manifest.Version, manifest.Name,
-                            record.Directory, compatibility.Rid)).ToArray(), pythonProcesses: lifetime.Processes,
-                    nodeEnvironments: manifest.NodeEnvironments.Select(d =>
-                        Packages.Node.NodeEnvironmentDefinitions.Snapshot(d, manifest.Id, manifest.Version, manifest.Name,
-                            record.Directory, compatibility.Rid)).ToArray(), nodeProcesses: lifetime.Processes);
+                    HostCompatibility.SupportsNativeLibraries(manifest.ApiVersion), prepared.Python, lifetime.Processes,
+                    prepared.Node, lifetime.Processes);
                 lifetime.Tasks = tasks?.CreateScope(manifest.Id, token);
-                if ((manifest.Dependencies.Length != 0 || manifest.PythonEnvironments.Length != 0 || manifest.NodeEnvironments.Length != 0) && lifetime.Packages is null)
+                if ((manifest.Dependencies.Length != 0 || prepared.Python.Length != 0 || prepared.Node.Length != 0) && lifetime.Packages is null)
                     throw new InvalidOperationException("宿主未组装外部工具服务。");
                 if (Volatile.Read(ref _disposed)) throw new OperationCanceledException("宿主正在退出。");
-                var data = paths.GetPluginDataDirectory(manifest.Id);
-                System.IO.Directory.CreateDirectory(data);
-                await plugin.InitializeAsync(new(manifest.Id, paths, new PluginSettingsStore(data), log, token)
+                await plugin.InitializeAsync(new(manifest.Id, paths, new PluginSettingsStore(prepared.DataDirectory), log, token)
                 {
                     Processes = lifetime.Processes,
                     Packages = lifetime.Packages,
                     Tasks = lifetime.Tasks
                 }, token);
-                lock (_lifecycleGate)
+
+                // Even callers without a UI context receive serialized registration callbacks.
+                await registrations.WaitAsync(token);
+                try
                 {
-                    if (_disposed) throw new OperationCanceledException("宿主正在退出，不再注册插件页面。");
-                    token.ThrowIfCancellationRequested();
+                    Register(record, lifetime, register);
+                    loaded?.Invoke(record);
                 }
-                // Registration stays on the caller's UI context, but may reenter shutdown.
-                // Cleanup waits for Initialized before disposing the returned registration resource.
-                lifetime.Registration = register(record, plugin);
-                lock (_lifecycleGate)
-                {
-                    if (_disposed) throw new OperationCanceledException("宿主正在退出，不再启动插件活动。");
-                    lifetime.Background = plugin is IPluginBackgroundService service
-                        ? Task.Run(async () =>
-                        {
-                            try { log.Write(manifest.Id, "常驻服务开始。"); await service.RunAsync(token); log.Write(manifest.Id, "常驻服务已结束。"); }
-                            catch (OperationCanceledException) when (token.IsCancellationRequested) { log.Write(manifest.Id, "常驻服务已停止。"); }
-                            catch (Exception ex) { log.Write(manifest.Id, "常驻服务失败", ex); }
-                        }) : null;
-                    record.State = PluginState.Loaded;
-                    record.Detail = "程序集已独立加载，初始化与界面注册完成。";
-                }
-                log.Write(manifest.Id, record.Detail);
+                finally { registrations.Release(); }
             }
-            catch (OperationCanceledException) when (Volatile.Read(ref _disposed))
+            catch (OperationCanceledException) when (record.State != PluginState.Loaded && Volatile.Read(ref _disposed))
             {
                 record.Detail = "宿主退出，已停止初始化。";
-                log.Write(record.Manifest!.Id, record.Detail);
+                log.Write(manifest.Id, record.Detail);
             }
-            catch (Exception ex)
+            // Updating the host catalog cannot undo a committed plugin registration.
+            catch (Exception ex) when (record.State != PluginState.Loaded)
             {
                 record.State = PluginState.Failed;
                 record.Detail = ex.GetBaseException().Message;
-                log.Write(record.Manifest!.Id, "插件加载失败", ex);
+                log.Write(manifest.Id, "插件加载失败", ex);
             }
             finally { lifetime?.Initialized.TrySetResult(); }
+
             if (lifetime is not null && record.State != PluginState.Loaded)
             {
-                // A failed plugin's slow cleanup must not block discovery of the next healthy plugin.
                 try { await CleanupAsync(lifetime).WaitAsync(StageTimeout); }
                 catch (TimeoutException) { log.Write(AppLogLevel.Warning, lifetime.Id, "加载失败后的清理仍在等待；资源保留，完成后继续释放。"); }
             }
         }
+    }
+
+    private void Register(PluginRecord record, PluginLifetime lifetime, Func<PluginRecord, IPlugin, IAsyncDisposable?> register)
+    {
+        var token = lifetime.Stopping.Token;
+        if (Volatile.Read(ref _disposed)) throw new OperationCanceledException("宿主正在退出，不再注册插件页面。");
+        token.ThrowIfCancellationRequested();
+        // Registration may reenter shutdown. Cleanup waits for Initialized before using its resource.
+        lifetime.Registration = register(record, lifetime.Plugin);
+        lock (_lifecycleGate)
+        {
+            if (_disposed) throw new OperationCanceledException("宿主正在退出，不再启动插件活动。");
+            if (lifetime.Plugin is IPluginBackgroundService service)
+                lifetime.Background = Task.Run(() => RunBackgroundAsync(lifetime.Id, service, token));
+            record.Detail = "程序集已独立加载，初始化与界面注册完成。";
+            record.State = PluginState.Loaded;
+        }
+        log.Write(lifetime.Id, record.Detail);
+    }
+
+    private async Task RunBackgroundAsync(string id, IPluginBackgroundService service, CancellationToken token)
+    {
+        try { log.Write(id, "常驻服务开始。"); await service.RunAsync(token); log.Write(id, "常驻服务已结束。"); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { log.Write(id, "常驻服务已停止。"); }
+        catch (Exception ex) { log.Write(id, "常驻服务失败", ex); }
     }
 
     private Task CleanupAsync(PluginLifetime lifetime)

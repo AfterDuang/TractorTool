@@ -123,61 +123,96 @@ dotnet build ./TractorTool.slnx -c Debug -m:1 -nr:false
 
 ```text
 TractorTool/
-├─ TractorTool/                         宿主应用：组装服务与桌面交互
-│  ├─ Program.cs                       进程入口、启动参数与 Avalonia 初始化
-│  ├─ App.axaml / App.axaml.cs         应用资源、启动/迁移与服务组装
-│  ├─ App.Shutdown.cs                 显式退出、系统退出与共享清理协调
-│  ├─ Views/                          主窗口、主页、插件、设置、日志与任务界面
-│  ├─ ViewModels/                     导航、页面状态和用户操作协调
-│  ├─ Services/                       托盘、主题、页面注册、图标缓存与宿主对话框
-│  ├─ Platform/                       Windows 进程、安装互斥、窗口恢复及会话退出适配
-│  ├─ Styles/                         宿主窗口与导航样式
-│  └─ Assets/                         应用与内置导航图标
-├─ TractorTool.Contracts/              与界面无关的公开插件协议
-│  ├─ PluginContracts.cs              生命周期、路径、设置与日志契约
-│  ├─ Packages/                       外部依赖申请、状态和租约接口
-│  ├─ Processes/                      工具进程请求与结果接口
-│  └─ Tasks/                          有限任务、进度与取消接口
-├─ TractorTool.Core/                   宿主公共服务实现
-│  ├─ Plugins/                        发现、装载隔离、生命周期与安装/更新管理
-│  ├─ Packages/                       来源管理、工具/DLL 安装与引用保护
-│  │  ├─ Environments/               Python/Node 共用的环境事务、租约和迁移保护
-│  │  ├─ Python/                     uv/CPython 固定工具链与按锁安装
-│  │  └─ Node/                       Node/pnpm 固定工具链与按锁安装
-│  ├─ Processes/                      进程执行协调、输出与取消处理
-│  ├─ Tasks/                          公共任务状态、持久化摘要与取消
-│  ├─ Storage/                        数据路径、JSON 存储、实例锁与数据迁移
-│  └─ Logging/                        日志事件、内存记录与文件滚动保留
-├─ TractorTool.UI/                     宿主与插件共用的 Avalonia UI SDK
-│  ├─ PluginUi.cs                     页面/设置注册、图标及页面生命周期接口
-│  ├─ PluginTray.cs                   插件托盘菜单接口
-│  ├─ Controls/                       PageHost、SettingRow、ToolIcon
-│  ├─ Styles/                         共享控件样式、主题资源与动效样式
-│  └─ Motion.cs                       统一动效偏好与控件适配
-├─ Plugins/                            独立工具插件源码，不属于框架业务
-├─ tests/                              核心、插件、UI 检查与独立装载夹具
-├─ scripts/                            构建、发布、插件打包与产物校验
-├─ packaging/                          安装器、分发说明与许可资料
-├─ .github/workflows/                  调用统一脚本的 CI 与标签发布流程
-├─ Docs/                               需求、架构、接入规范与开发验收文档
-├─ TractorTool.slnx                    解决方案与工程分组
-├─ Directory.Build.props               公共构建属性与默认产品版本
-├─ Directory.Packages.props            框架 NuGet 包版本与 Avalonia 编译基线
-└─ global.json                         固定开发和 CI 使用的 .NET SDK
+├─ TractorTool/                                宿主应用：组装服务与桌面交互
+│  ├─ Program.cs                               进程入口、启动参数与 Avalonia 初始化
+│  ├─ App.axaml / App.axaml.cs                 应用资源、启动/迁移与服务组装
+│  ├─ App.Shutdown.cs                          显式退出、系统退出与共享清理协调
+│  ├─ Views/                                   主窗口、主页、插件、设置、日志与任务界面
+│  ├─ ViewModels/                              导航、页面状态和用户操作协调
+│  ├─ Services/                                插件启动、托盘、主题、页面注册、图标缓存与宿主对话框
+│  │  └─ PluginStartup.cs                      应用待处理变更、重建引用、发布就绪插件并记录结果
+│  ├─ Platform/                                Windows 进程、安装互斥、窗口恢复及会话退出适配
+│  ├─ Styles/                                  宿主窗口与导航样式
+│  └─ Assets/                                  应用与内置导航图标
+├─ TractorTool.Contracts/                      与界面无关的公开插件协议
+│  ├─ PluginContracts.cs                       生命周期、路径、设置与日志契约
+│  ├─ Packages/                                外部依赖申请、状态和租约接口
+│  ├─ Processes/                               工具进程请求与结果接口
+│  └─ Tasks/                                   有限任务、进度与取消接口
+├─ TractorTool.Core/                           宿主公共服务实现
+│  ├─ Plugins/                                 插件发现、装载与管理
+│  │  ├─ PluginDiscovery.cs                    扫描目录、校验清单并生成只读目录列表
+│  │  ├─ PluginPreparation.cs                  校验插件文件、加载入口类型和准备环境声明
+│  │  ├─ PluginHost.cs                         协调异步初始化、串行注册与停止清理
+│  │  ├─ PluginManifest.cs                     清单解析、SDK 兼容与依赖能力最低版本
+│  │  ├─ PluginPackageReferences.cs            区分当前下载声明与历史版本的清理保护
+│  │  ├─ PluginManager.cs                      活动版本、重启请求、状态提交与通知
+│  │  ├─ PluginInstallation.cs                 程序版本目录、激活、卸载与历史清理
+│  │  ├─ PluginHistoryCleanup.cs               预览历史版本并提交清理请求
+│  │  └─ PluginRecoverySnapshots.cs            插件数据备份、回退和迁移时的快照校验
+│  ├─ Packages/                                工具、原生运行库与语言环境
+│  │  ├─ ExternalPackageService.cs             安装操作、租约、取消与关闭
+│  │  ├─ PackageManagement.cs                  插件引用、依赖列表与共享安装确认
+│  │  ├─ PackageSources.cs                     解析插件声明并选取下载来源
+│  │  ├─ DependencySourceCatalog.cs            来源配置、校验与准入
+│  │  ├─ PackageInstaller.cs                   下载、校验、解压并准备安装内容
+│  │  ├─ PackageStorage.cs                     目录归属、安装提交与中断恢复
+│  │  ├─ PackageReceipt.cs                     安装收据、兼容性与内容校验
+│  │  ├─ Environments/                         Python 和 Node 共用逻辑
+│  │  │  ├─ ManagedEnvironmentService.cs       共享请求、环境占用与维护资格
+│  │  │  ├─ ManagedEnvironmentCache.cs         协调下载缓存清理和环境占用
+│  │  │  ├─ EnvironmentInstaller.cs            新环境的准备、校验、发布与失败清理
+│  │  │  ├─ EnvironmentStorage.cs              目录归属、环境记录与文件完整性
+│  │  │  └─ ManagedEnvironmentMigration.cs     迁移时核对并重建单个环境
+│  │  ├─ Python/                               uv/CPython 固定工具链与按锁安装
+│  │  └─ Node/                                 Node/pnpm 固定工具链与按锁安装
+│  ├─ Processes/                               进程执行协调、输出与取消处理
+│  ├─ Tasks/                                   批次持久化、进度快照、取消和退出等待
+│  ├─ Storage/                                 数据路径、JSON 存储、实例锁与数据迁移
+│  │  ├─ DataRootMigration.cs                  迁移请求、启动恢复与数据根切换
+│  │  ├─ MigrationTarget.cs                    目标归属、迁移标记和清单持久化
+│  │  ├─ MigrationFiles.cs                     清点文件、复制和校验摘要
+│  │  ├─ LanguageEnvironmentDataMigration.cs   协调两种语言环境在目标目录重建
+│  │  └─ MigrationSourceCleanup.cs             切换后复验目标并按清单清理旧数据
+│  └─ Logging/                                 日志事件、内存记录与文件滚动保留
+├─ TractorTool.UI/                             宿主与插件共用的 Avalonia UI SDK
+│  ├─ PluginUi.cs                              页面/设置注册、图标及页面生命周期接口
+│  ├─ PluginTray.cs                            插件托盘菜单接口
+│  ├─ Controls/                                PageHost、SettingRow、ToolIcon
+│  ├─ Styles/                                  共享控件样式、主题资源与动效样式
+│  └─ Motion.cs                                统一动效偏好与控件适配
+├─ Plugins/                                    独立工具插件源码，不属于框架业务
+├─ tests/                                      核心、插件、UI 检查与独立装载夹具
+├─ scripts/                                    构建、发布、插件打包与产物校验
+├─ packaging/                                  安装器、分发说明与许可资料
+├─ .github/workflows/                          调用统一脚本的 CI 与标签发布流程
+├─ Docs/                                       需求、架构、接入规范与开发验收文档
+├─ TractorTool.slnx                            解决方案与工程分组
+├─ Directory.Build.props                       公共构建属性与默认产品版本
+├─ Directory.Packages.props                    框架 NuGet 包版本与 Avalonia 编译基线
+└─ global.json                                 固定开发和 CI 使用的 .NET SDK
 ```
 
 项目依赖方向为：宿主应用使用 Core 和 UI，Core 与 UI 依赖 Contracts；插件只引用公开 Contracts/UI 和自己的私有依赖。宿主不静态引用具体插件，Core 不依赖 Avalonia 或工具业务。页面、有限任务和常驻服务分别管理生命周期。
 
 ### 阅读与修改入口
 
+当前开发版在后台准备插件文件。已就绪的工具可以先打开，导航按发现顺序排列。所有插件初始化结束后，才开放安装、更新等管理操作。
+
 先从 [Program.cs](TractorTool/Program.cs) → [App.axaml.cs](TractorTool/App.axaml.cs) 阅读启动、迁移与服务组装；退出协调见 [App.Shutdown.cs](TractorTool/App.Shutdown.cs)，Windows 会话消息适配见 [WindowsSessionShutdown](TractorTool/Platform/WindowsSessionShutdown.cs)。再看 [MainViewModel](TractorTool/ViewModels/MainViewModel.cs) 和 [MainWindow](TractorTool/Views/MainWindow.axaml) 如何组织导航与页面。按关注的功能继续定位：
 
 | 关注点 | 主要入口 |
 | --- | --- |
-| 插件加载与生命周期 | [PluginHost](TractorTool.Core/Plugins/PluginHost.cs)、[PluginLoadContext](TractorTool.Core/Plugins/PluginLoadContext.cs)；安装/更新事务见 [PluginManager](TractorTool.Core/Plugins/PluginManager.cs) |
-| 外部依赖与工具进程 | [ExternalPackageService](TractorTool.Core/Packages/ExternalPackageService.cs)、[共享环境事务](TractorTool.Core/Packages/Environments/ManagedEnvironmentService.cs)、[ProcessRunner](TractorTool.Core/Processes/ProcessRunner.cs)；Windows 执行适配见 [WindowsProcessSession](TractorTool/Platform/WindowsProcessSession.cs) |
-| 日志与任务 | [AppLog](TractorTool.Core/Logging/AppLog.cs)、[BackgroundTaskService](TractorTool.Core/Tasks/BackgroundTaskService.cs)；界面入口见 [LogsViewModel](TractorTool/ViewModels/LogsViewModel.cs) |
-| 配置与数据迁移 | [AppPaths](TractorTool.Core/Storage/AppPaths.cs)、[JsonFileStore](TractorTool.Core/Storage/JsonFileStore.cs)、[DataRootMigration](TractorTool.Core/Storage/DataRootMigration.cs) |
+| 插件发现与装载 | [目录扫描](TractorTool.Core/Plugins/PluginDiscovery.cs)、[SDK 兼容](TractorTool.Core/Plugins/PluginManifest.cs)、[加载准备](TractorTool.Core/Plugins/PluginPreparation.cs)、[程序集隔离](TractorTool.Core/Plugins/PluginLoadContext.cs) |
+| 初始化与界面发布 | [插件生命周期](TractorTool.Core/Plugins/PluginHost.cs)、[启动协调](TractorTool/Services/PluginStartup.cs)、[导航与卡片](TractorTool/ViewModels/MainViewModel.cs)、[托盘注册](TractorTool/Services/TrayService.cs) |
+| 插件版本与依赖 | [活动与历史引用](TractorTool.Core/Plugins/PluginPackageReferences.cs)、[下载声明解析](TractorTool.Core/Packages/PackageSources.cs)、[安装确认与清理](TractorTool.Core/Packages/PackageManagement.cs) |
+| 安装、更新与回退 | [管理状态](TractorTool.Core/Plugins/PluginManager.cs)、[程序目录](TractorTool.Core/Plugins/PluginInstallation.cs)、[数据快照](TractorTool.Core/Plugins/PluginRecoverySnapshots.cs)、[历史清理请求](TractorTool.Core/Plugins/PluginHistoryCleanup.cs) |
+| 依赖来源与安装 | [申请与租约](TractorTool.Core/Packages/ExternalPackageService.cs)、[引用与确认](TractorTool.Core/Packages/PackageManagement.cs)、[来源配置](TractorTool.Core/Packages/DependencySourceCatalog.cs)、[声明解析](TractorTool.Core/Packages/PackageSources.cs)、[制品准备](TractorTool.Core/Packages/PackageInstaller.cs)、[安装与恢复](TractorTool.Core/Packages/PackageStorage.cs)、[收据校验](TractorTool.Core/Packages/PackageReceipt.cs) |
+| Python 与 Node 环境 | [运行状态](TractorTool.Core/Packages/Environments/ManagedEnvironmentService.cs)、[缓存维护](TractorTool.Core/Packages/Environments/ManagedEnvironmentCache.cs)、[共享安装流程](TractorTool.Core/Packages/Environments/EnvironmentInstaller.cs)、[环境存储](TractorTool.Core/Packages/Environments/EnvironmentStorage.cs)、[单个环境迁移](TractorTool.Core/Packages/Environments/ManagedEnvironmentMigration.cs)、[Python](TractorTool.Core/Packages/Python/)、[Node](TractorTool.Core/Packages/Node/) |
+| 工具进程 | [ProcessRunner](TractorTool.Core/Processes/ProcessRunner.cs)、[WindowsProcessSession](TractorTool/Platform/WindowsProcessSession.cs) |
+| 日志与任务 | [AppLog](TractorTool.Core/Logging/AppLog.cs)、[BackgroundTaskService](TractorTool.Core/Tasks/BackgroundTaskService.cs)；界面入口见 [运行记录](TractorTool/ViewModels/LogsViewModel.cs)、[任务进度](TractorTool/ViewModels/TasksViewModel.cs) |
+| 配置与数据位置 | [AppPaths](TractorTool.Core/Storage/AppPaths.cs)、[JsonFileStore](TractorTool.Core/Storage/JsonFileStore.cs) |
+| 数据迁移 | [启动事务](TractorTool.Core/Storage/DataRootMigration.cs)、[目标归属](TractorTool.Core/Storage/MigrationTarget.cs)、[文件复制与校验](TractorTool.Core/Storage/MigrationFiles.cs)、[环境重建](TractorTool.Core/Storage/LanguageEnvironmentDataMigration.cs)、[旧根清理](TractorTool.Core/Storage/MigrationSourceCleanup.cs) |
 | 共享 UI 与宿主外观 | [公共控件](TractorTool.UI/Controls)、[共享样式](TractorTool.UI/Styles/SharedStyles.axaml)；宿主导航样式见 [ShellStyles](TractorTool/Styles/ShellStyles.axaml) |
 
 详细公共设计见 [软件架构](Docs/ARCHITECTURE.md)，新增工具的接入与内部组织见 [插件开发规范](Docs/PLUGIN_DEVELOPMENT.md)。上图是源码布局，安装后的插件与用户数据位置见前文[数据放在哪里](#数据放在哪里)；`bin/`、`obj/`、`artifacts/` 为生成产物，不是新的框架层。

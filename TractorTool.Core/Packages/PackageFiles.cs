@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using TractorTool.Core.Storage;
 
 namespace TractorTool.Core.Packages;
@@ -7,6 +8,13 @@ internal static class PackageFiles
 {
     internal const long MaxDownload = 256L * 1024 * 1024;
     private const long MaxExpanded = 1024L * 1024 * 1024;
+
+    internal static async Task<string> HashAsync(string path, CancellationToken token)
+    {
+        CheckPath(path);
+        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
+        return Convert.ToHexString(await SHA256.HashDataAsync(file, token)).ToLowerInvariant();
+    }
 
     internal static string SafePath(string root, string relative)
     {

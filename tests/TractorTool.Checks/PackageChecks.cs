@@ -5,11 +5,9 @@ using TractorTool.Contracts;
 using TractorTool.Contracts.Packages;
 using TractorTool.Contracts.Processes;
 using TractorTool.Core.Packages;
-using TractorTool.Core.Plugins;
-using TractorTool.Core.Storage;
 using System.Text.Json;
 
-internal static class PackageChecks
+internal static partial class PackageChecks
 {
     public static void Run(string root, Action<string, Action> check)
     {
@@ -437,7 +435,7 @@ internal static class PackageChecks
             await Throws<InvalidOperationException>(async () => { using var lease = await service.TryRequestAsync(Key, "A"); });
             Require(downloads == 0 && !Directory.Exists(service.GetStatus(Key).Directory));
         });
-        Test("GitHub confirmation retains its own source while another resolution replaces the cache", async path =>
+        Test("GitHub confirmation retains its own source while another endpoint finishes resolving", async path =>
         {
             var bytes = Archive();
             var recipeA = Recipe(bytes) with { Source = "https://a.example.com/api/v3/" };
@@ -636,77 +634,7 @@ internal static class PackageChecks
             await Throws<OperationCanceledException>(async () => { using var ignored = await pending; });
             await Throws<ObjectDisposedException>(() => { service.AddSource("Team", "https://git.example.com/api/v3/"); return Task.CompletedTask; });
         });
-        Test("reference reconstruction includes disabled, pending and recovery manifests", async path =>
-        {
-            var paths = new AppPaths(Path.Combine(path, "app"), Path.Combine(path, "data"));
-            var compatibility = new HostCompatibility("windows", "win-x64", "1.2", "12.1.2");
-            var token = Guid.NewGuid().ToString("N");
-            PluginManifest WriteManifest(string root, string version, string dependency)
-            {
-                var directory = Path.Combine(root, "Test.Plugin", version); Directory.CreateDirectory(directory);
-                var manifest = new PluginManifest { SchemaVersion = 1, Id = "Test.Plugin", Name = "Plugin", Version = version,
-                    ApiVersion = "1.3", UiApiVersion = "1.2", AvaloniaVersion = "12.1.2", EntryAssembly = "plugin.dll",
-                    EntryType = "Plugin", SupportedPlatforms = ["windows"], Dependencies = [new(dependency, "1.0.0")] };
-                File.WriteAllText(Path.Combine(directory, "plugin.json"), JsonSerializer.Serialize(manifest, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-                return manifest;
-            }
-            var active = WriteManifest(paths.PluginRoot, "2.0.0", "Active");
-            WriteManifest(paths.PluginRoot, "1.0.0", "Recovery");
-            WriteManifest(Path.Combine(paths.PluginRoot, ".management", "staging", token), "3.0.0", "Pending");
-            new JsonFileStore<PluginManagementState>(Path.Combine(paths.PluginRoot, ".management", "state.json")).Save(new()
-            {
-                Plugins = [new() { Id = "Test.Plugin", Name = "Plugin", ActiveVersion = "2.0.0", Enabled = false,
-                    Recovery = new("1.0.0", Guid.NewGuid().ToString("N"), paths.DataRoot, false),
-                    Pending = new(PluginChangeKind.Activate, token, paths.DataRoot, "3.0.0", new string('0', 64)) }]
-            });
-            using var manager = new PluginManager(paths, compatibility);
-            using var http = Client(Archive()); await using var service = Create(paths.PackageRoot, http, new Probe());
-            using var references = new PluginPackageReferences(paths, manager, service);
-            references.SetDiscovered([new(Path.Combine(paths.PluginRoot, "Test.Plugin", "2.0.0"), active, PluginState.Disabled, "")], null);
-            Require(service.ReferenceError == "" && service.GetPackages().Select(p => p.Package.Id).Order().SequenceEqual(new[] { "Active", "Pending", "Recovery" }));
-            var pendingManifest = Path.Combine(paths.PluginRoot, ".management", "staging", token, "Test.Plugin", "3.0.0", "plugin.json");
-            File.Delete(pendingManifest);
-            references.SetDiscovered([new(Path.Combine(paths.PluginRoot, "Test.Plugin", "2.0.0"), active, PluginState.Disabled, "")], null);
-            Require(service.ReferenceError.Contains(pendingManifest) && service.Python.Error.Length != 0 && service.Node.Error.Length != 0);
-            Require(manager.Snapshot.Single().Pending?.Kind == PluginChangeKind.Activate);
-            WriteManifest(Path.Combine(paths.PluginRoot, ".management", "staging", token), "3.0.0", "Pending");
-            references.SetDiscovered([new(Path.Combine(paths.PluginRoot, "Test.Plugin", "2.0.0"), active, PluginState.Disabled, "")], null);
-            Require(service.ReferenceError == "" && service.Python.Error == "" && service.Node.Error == "");
-            manager.CancelPending("Test.Plugin");
-            Require(service.GetPackages().All(p => p.Package.Id != "Pending"));
-            references.SetDiscovered([new("broken", null, PluginState.Invalid, "broken")], null);
-            Require(service.ReferenceError.Length != 0);
-            await service.InstallAsync(Key);
-            references.SetDiscovered([], null);
-            Require(service.ReferenceError.Contains("Test.Plugin") && !service.GetPackages().Single(p => p.Package == Key).CanRemove);
-            await Throws<InvalidOperationException>(() => service.RemoveAsync(Key));
-            Require(manager.QueueChange("Test.Plugin", PluginChangeKind.Uninstall, []) is null);
-            manager.ApplyPending();
-            Require(service.ReferenceError == "" && service.GetPackages().Single(p => p.Package == Key).CanRemove);
-        });
-        Test("failed reference publication disables tool, Python and Node cleanup without undoing management state", async path =>
-        {
-            var paths = new AppPaths(Path.Combine(path, "app"), Path.Combine(path, "data"));
-            using var manager = new PluginManager(paths, new("windows", "win-x64", "1.2", "12.1.2"));
-            using var http = Client(Archive()); await using var service = Create(paths.PackageRoot, http, new Probe());
-            await service.InstallAsync(Key);
-            Require(service.GetPackages().Single().CanRemove && service.Python.Error == "" && service.Node.Error == "");
-            using var references = new PluginPackageReferences(paths, manager, service);
-            var manifest = new PluginManifest { Id = "Bad.Plugin", Name = "Fixture", Version = "1.0.0",
-                Dependencies = [new(Key.Id, Key.Version) { Downloads = [Recipe(Archive()) with { Repository = "invalid" }] }] };
-            var record = new PluginRecord(Path.Combine(paths.PluginRoot, manifest.Id, manifest.Version), manifest, PluginState.Disabled, "fixture");
-            // Snapshot creation succeeds; publication rejects the invalid recipe while cloning references.
-            references.SetDiscovered([record], null);
-            Require(service.ReferenceError.Contains("刷新失败") && !service.GetPackages().Single().CanRemove);
-            Require(service.Python.Error.Length != 0 && service.Node.Error.Length != 0);
-            Require(manager.QueueChange(manifest.Id, PluginChangeKind.Disable, [record]) is null);
-            Require(manager.Snapshot.Single().Pending?.Kind == PluginChangeKind.Disable);
-            Require(new JsonFileStore<PluginManagementState>(Path.Combine(paths.PluginRoot, ".management", "state.json")).Load().Plugins.Single() == manager.Snapshot.Single());
-            await Throws<InvalidOperationException>(() => service.RemoveAsync(Key));
-            references.SetDiscovered([new(record.Directory, manifest with { Dependencies = [] }, PluginState.Disabled, "fixture")], null);
-            Require(service.ReferenceError == "" && service.Python.Error == "" && service.Node.Error == "");
-            Require(service.GetPackages().Single().CanRemove);
-        });
+        RegisterReferenceChecks(Test);
         Test("bad hash never executes tools or commits", async path =>
         {
             var bytes = Archive(); using var http = Client(bytes); var probe = new Probe();

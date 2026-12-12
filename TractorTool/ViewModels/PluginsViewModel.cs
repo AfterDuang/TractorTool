@@ -10,8 +10,9 @@ using TractorTool.UI;
 
 namespace TractorTool.ViewModels;
 
-public partial class PluginsViewModel(AppPaths paths, PluginHost host, IRelayCommand showLogsCommand, PluginManager? manager = null, IAppLog? log = null) : ViewModelBase
+public partial class PluginsViewModel(AppPaths paths, IRelayCommand showLogsCommand, PluginManager? manager = null, IAppLog? log = null) : ViewModelBase
 {
+    private IReadOnlyList<PluginRecord> _records = [];
     private IReadOnlyList<RegisteredPage> _pages = [];
     private IEnumerable<NavigationItem> _navigation = [];
     private bool _stopping;
@@ -39,9 +40,42 @@ public partial class PluginsViewModel(AppPaths paths, PluginHost host, IRelayCom
     public bool HasDirectoryError => !string.IsNullOrWhiteSpace(DirectoryError);
     [ObservableProperty] private string _summary = "正在检查本地插件…";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsEmpty)), NotifyPropertyChangedFor(nameof(NoMatches)), NotifyPropertyChangedFor(nameof(CanInstall)), NotifyCanExecuteChangedFor(nameof(InstallCommand), nameof(CleanHistoryCommand))] private bool _isLoading = true;
-    public void Update(IReadOnlyList<RegisteredPage> pages, IEnumerable<NavigationItem> navigation)
+    // Ready tools may be opened immediately. Management commands require the final catalog and journal.
+    internal PluginCard PublishReady(int order, PluginRecord record, NavigationItem? navigation)
     {
-        _pages = pages; _navigation = navigation.ToArray();
+        var card = new PluginCard("record:" + record.Directory, CardState(record, navigation)) { PluginOrder = order };
+        Items.Insert(Items.Count(item => item.PluginOrder < order), card);
+        Summary = $"已加载 {Items.Count} 个插件，正在完成启动…";
+        UpdateFilter();
+        OnPropertyChanged(nameof(HasItems));
+        return card;
+    }
+
+    private static PluginCardState CardState(PluginRecord record, NavigationItem? item)
+    {
+        var state = record.State switch {
+            PluginState.Loaded => "已启用", PluginState.Disabled => "已禁用",
+            PluginState.Incompatible => "不兼容", PluginState.Invalid => "清单无效",
+            PluginState.Duplicate => "版本冲突", PluginState.Failed => "加载失败", _ => "等待加载" };
+        return new PluginCardState(record.Name, record.Manifest?.Version ?? "未知版本",
+            record.Manifest?.Description ?? "无法读取插件信息。", state, record.Detail,
+            record.State is not (PluginState.Loaded or PluginState.Disabled),
+            item?.Icon ?? ToolIconKind.Tools, item?.OpenCommand) { ImageSource = item?.ImageSource };
+    }
+
+    public void Update(IReadOnlyList<PluginRecord> records, string? directoryError, IReadOnlyList<RegisteredPage> pages,
+        IEnumerable<NavigationItem> navigation)
+    {
+        _records = records;
+        DirectoryError = directoryError;
+        _pages = pages;
+        _navigation = navigation.ToArray();
+        Refresh();
+        IsLoading = false;
+    }
+
+    private void Refresh()
+    {
         var existing = Items.ToDictionary(p => p.Key, StringComparer.Ordinal);
         List<PluginCard> updated = [];
         void Add(string key, PluginCardState state)
@@ -51,24 +85,17 @@ public partial class PluginsViewModel(AppPaths paths, PluginHost host, IRelayCom
             updated.Add(card);
         }
         var managed = manager?.Snapshot ?? [];
-        foreach (var record in host.Records)
+        foreach (var record in _records)
         {
             var management = managed.FirstOrDefault(p => p.Id == record.Manifest?.Id ||
                 (p.ActiveVersion is not null && string.Equals(record.Directory, Path.Combine(paths.PluginRoot, p.Id, p.ActiveVersion), StringComparison.OrdinalIgnoreCase)));
-            var page = pages.FirstOrDefault(p => !p.IsSettings && p.PluginId == record.Manifest?.Id);
-            var item = navigation.FirstOrDefault(n => n.Key == page?.PluginId + "/" + page?.Id);
-            var state = record.State switch {
-                PluginState.Loaded => "已启用", PluginState.Disabled => "已禁用",
-                PluginState.Incompatible => "不兼容", PluginState.Invalid => "清单无效",
-                PluginState.Duplicate => "版本冲突", PluginState.Failed => "加载失败", _ => "等待加载" };
-            var card = new PluginCardState(record.Name, record.Manifest?.Version ?? "未知版本",
-                record.Manifest?.Description ?? "无法读取插件信息。", state, record.Detail,
-                record.State is not (PluginState.Loaded or PluginState.Disabled),
-                page?.Options.Icon ?? ToolIconKind.Tools, item?.OpenCommand) { ImageSource = item?.ImageSource };
+            var page = _pages.FirstOrDefault(p => !p.IsSettings && p.PluginId == record.Manifest?.Id);
+            var item = _navigation.FirstOrDefault(n => n.Key == page?.PluginId + "/" + page?.Id);
+            var card = CardState(record, item);
             Add("record:" + record.Directory, WithManagement(card, record.Manifest?.Id ?? management?.Id, management, record.State == PluginState.Disabled,
                 record.State != PluginState.Duplicate && (record.Manifest is not null || management is not null)));
         }
-        foreach (var management in managed.Where(m => !host.Records.Any(r => r.Manifest?.Id == m.Id ||
+        foreach (var management in managed.Where(m => !_records.Any(r => r.Manifest?.Id == m.Id ||
             (m.ActiveVersion is not null && string.Equals(r.Directory, Path.Combine(paths.PluginRoot, m.Id, m.ActiveVersion), StringComparison.OrdinalIgnoreCase))) &&
             (m.ActiveVersion is not null || m.Pending is not null || manager!.RetainedRemovals.Any(r => r.PluginId.Equals(m.Id, StringComparison.OrdinalIgnoreCase)))))
         {
@@ -78,9 +105,7 @@ public partial class PluginsViewModel(AppPaths paths, PluginHost host, IRelayCom
         }
         Synchronize(Items, updated);
         UpdateFilter();
-        DirectoryError = host.DirectoryError;
-        Summary = $"{Items.Count} 个本地插件 · {host.Records.Count(p => p.State == PluginState.Loaded)} 个已启用";
-        IsLoading = false;
+        Summary = $"{Items.Count} 个本地插件 · {_records.Count(p => p.State == PluginState.Loaded)} 个已启用";
         if (!string.IsNullOrEmpty(manager?.StateNotificationError)) OperationStatus = manager.StateNotificationError;
         OnPropertyChanged(nameof(HasItems));
         OnPropertyChanged(nameof(IsEmpty));
@@ -92,21 +117,6 @@ public partial class PluginsViewModel(AppPaths paths, PluginHost host, IRelayCom
         Synchronize(FilteredItems, Items.Where(p => string.IsNullOrWhiteSpace(Search) ||
             p.Name.Contains(Search, StringComparison.CurrentCultureIgnoreCase)).ToArray());
         OnPropertyChanged(nameof(NoMatches));
-    }
-
-    private static void Synchronize(ObservableCollection<PluginCard> target, IReadOnlyList<PluginCard> source)
-    {
-        // Remove only absent rows, then move/insert. Never Reset the ItemsSource on state changes.
-        var retained = source.ToHashSet();
-        for (var i = target.Count - 1; i >= 0; i--)
-            if (!retained.Contains(target[i])) target.RemoveAt(i);
-        for (var i = 0; i < source.Count; i++)
-        {
-            if (i < target.Count && ReferenceEquals(target[i], source[i])) continue;
-            var current = target.IndexOf(source[i]);
-            if (current < 0) target.Insert(i, source[i]);
-            else target.Move(current, i);
-        }
     }
 
     private PluginCardState WithManagement(PluginCardState card, string? id, ManagedPlugin? item, bool disabled, bool valid)
@@ -161,7 +171,7 @@ public partial class PluginsViewModel(AppPaths paths, PluginHost host, IRelayCom
         { ReportRejection("请选择一个本地 ZIP 插件包。"); return; }
         if (ConfirmAsync is null || !await ConfirmAsync("安装或更新此插件包？插件将在重启后执行，请仅选择可信来源。")) return;
         if (_stopping) return;
-        var rejection = await Task.Run(() => manager!.QueueInstall(file, host.Records));
+        var rejection = await Task.Run(() => manager!.QueueInstall(file, _records));
         if (rejection is not null) { ReportRejection(rejection); return; }
         OperationStatus = "插件包已校验，退出并重新打开软件后生效。";
         log?.Write("Plugins", OperationStatus);
@@ -170,7 +180,7 @@ public partial class PluginsViewModel(AppPaths paths, PluginHost host, IRelayCom
     [RelayCommand(CanExecute = nameof(CanInstall))]
     private Task CleanHistoryAsync() => RunOperationAsync(async () =>
     {
-        var plan = await Task.Run(() => manager!.GetHistoryCleanup(host.Records));
+        var plan = await Task.Run(() => manager!.GetHistoryCleanup(_records));
         if (_stopping) return;
         if (plan.Count == 0)
         {
@@ -181,7 +191,7 @@ public partial class PluginsViewModel(AppPaths paths, PluginHost host, IRelayCom
         var message = "重启后清理以下插件历史版本？\n\n" + versions +
             "\n\n清理后将无法回退到列出的版本。当前版本、插件数据、恢复快照和外部依赖均保留。";
         if (ConfirmAsync is null || !await ConfirmAsync(message) || _stopping) return;
-        var rejection = await Task.Run(() => manager!.QueueHistoryCleanup(plan, host.Records));
+        var rejection = await Task.Run(() => manager!.QueueHistoryCleanup(plan, _records));
         if (rejection is not null) { ReportRejection(rejection); return; }
         OperationStatus = "历史版本清理已安排，退出并重新打开软件后生效。";
         log?.Write("Plugins", OperationStatus + "\n" + versions);
@@ -201,7 +211,7 @@ public partial class PluginsViewModel(AppPaths paths, PluginHost host, IRelayCom
             PluginChangeKind.Rollback => "回退此插件？重启后恢复旧版本及更新前的数据；当前数据另行保留。", _ => "" };
         if (message.Length != 0 && (ConfirmAsync is null || !await ConfirmAsync(message))) return;
         if (_stopping) return;
-        var rejection = await Task.Run(() => manager!.QueueChange(id, kind, host.Records));
+        var rejection = await Task.Run(() => manager!.QueueChange(id, kind, _records));
         if (rejection is not null) { ReportRejection(rejection); return; }
         OperationStatus = "变更已安排，退出并重新打开软件后生效。";
         log?.Write("Plugins", $"{id} · {kind}：{OperationStatus}" + (kind == PluginChangeKind.Uninstall ? RecoveryLocation(id) : ""));
@@ -242,7 +252,7 @@ public partial class PluginsViewModel(AppPaths paths, PluginHost host, IRelayCom
     {
         try { await operation(); }
         catch (Exception ex) { log?.Write("Plugins", "插件管理操作失败", ex); OperationStatus = "插件变更失败：" + ex.Message; }
-        finally { IsBusy = false; if (!_stopping) Update(_pages, _navigation); }
+        finally { IsBusy = false; if (!_stopping) Refresh(); }
     }
     public async Task BeginShutdown()
     {

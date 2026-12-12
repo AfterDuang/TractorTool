@@ -71,6 +71,18 @@ try {
     throw [IO.InvalidDataException]::new("插件清单 JSON 无效。$($_.Exception.Message)", $_.Exception)
 }
 if ($null -eq $manifest) { throw '插件清单 JSON 为空。' }
+# Identity-only source discovery does not require an API. Check any declared version once,
+# then apply feature floors to its numeric minor, including versions after 1.9.
+$currentApi = [version]'1.11'
+$apiMinor = -1
+if ($manifest.ApiVersion) {
+    $api = $manifest.ApiVersion -as [version]
+    if ($null -eq $api -or $api.Major -ne $currentApi.Major -or $api.Build -ne -1 -or $api -gt $currentApi -or
+        ![string]::Equals($api.ToString(), $manifest.ApiVersion, [StringComparison]::Ordinal)) {
+        throw "插件 API 版本无效或不受支持：$($manifest.ApiVersion)，当前支持至 $currentApi。"
+    }
+    $apiMinor = $api.Minor
+}
 function Assert-PackageRelativePath([string]$Value) {
     if ([string]::IsNullOrWhiteSpace($Value) -or $Value.Length -gt 240) { throw '依赖入口路径为空或过长。' }
     $parts = $Value.Replace('\', '/').Split('/')
@@ -82,6 +94,7 @@ function Assert-PackageRelativePath([string]$Value) {
     }
 }
 foreach ($dependency in $manifest.Dependencies) {
+    if ($apiMinor -lt 2) { throw '外部依赖需要 API 1.2 或更高。' }
     $kinds = [HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($download in $dependency.Downloads) {
         if ($null -eq $download -or $null -eq $download.Tools -or $null -eq $download.Libraries -or $null -eq $download.Archives) {
@@ -90,7 +103,7 @@ foreach ($dependency in $manifest.Dependencies) {
         if ([string]::Equals($download.Kind, 'tool', [StringComparison]::OrdinalIgnoreCase)) {
             if ($download.Tools.get_Count() -notin 1..32 -or $download.Libraries.get_Count() -ne 0) { throw '工具包入口声明无效。' }
         } elseif ([string]::Equals($download.Kind, 'nativeLibrary', [StringComparison]::OrdinalIgnoreCase)) {
-            if ($manifest.ApiVersion -cnotin @('1.8', '1.9', '1.10', '1.11') -or $download.Rid -cnotin @('win-x64', 'win-x86', 'win-arm64') -or
+            if ($apiMinor -lt 8 -or $download.Rid -cnotin @('win-x64', 'win-x86', 'win-arm64') -or
                 $download.Tools.get_Count() -ne 0 -or $download.Libraries.get_Count() -notin 1..32) { throw '原生运行库需要 API 1.8 或更高、Windows 平台和 DLL 入口。' }
             foreach ($library in $download.Libraries.GetEnumerator()) {
                 $libraryPath = $library.Value
@@ -100,7 +113,7 @@ foreach ($dependency in $manifest.Dependencies) {
         foreach ($tool in $download.Tools.GetEnumerator()) { Assert-PackageRelativePath $tool.Value.Path }
         foreach ($library in $download.Libraries.GetEnumerator()) { Assert-PackageRelativePath $library.Value }
         if ($download.Archives.Count -gt 0) {
-            if ($manifest.ApiVersion -cne '1.11' -or $download.Kind -ine 'nativeLibrary' -or $download.Archives.Count -gt 16 -or
+            if ($apiMinor -lt 11 -or $download.Kind -ine 'nativeLibrary' -or $download.Archives.Count -gt 16 -or
                 $download.Repository -or $download.Tag -or $download.Asset -or $download.Sha256) {
                 throw '组合归档需要 API 1.11 原生运行库声明，不能混用 GitHub 附件字段。'
             }
@@ -194,8 +207,8 @@ foreach ($kind in @('Python', 'Node')) {
     if ($kind -eq 'Python') { $environments = $manifest.PythonEnvironments } else { $environments = $manifest.NodeEnvironments }
     if ($null -eq $environments -or @($environments).Count -gt 8) { throw "$kind 环境列表为空或过多。" }
     if (@($environments).Count -eq 0) { continue }
-    if ($kind -eq 'Python' -and $manifest.ApiVersion -cnotin @('1.9', '1.10', '1.11')) { throw 'Python 环境需要 API 1.9 或更高。' }
-    if ($kind -eq 'Node' -and $manifest.ApiVersion -cnotin @('1.10', '1.11')) { throw 'Node 环境需要 API 1.10 或更高。' }
+    if ($kind -eq 'Python' -and $apiMinor -lt 9) { throw 'Python 环境需要 API 1.9 或更高。' }
+    if ($kind -eq 'Node' -and $apiMinor -lt 10) { throw 'Node 环境需要 API 1.10 或更高。' }
     $environmentIds = [HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($environment in $environments) {
         if ($null -eq $environment -or $environment.Id -cnotmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$' -or

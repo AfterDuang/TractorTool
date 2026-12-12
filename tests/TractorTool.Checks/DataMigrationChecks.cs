@@ -387,6 +387,13 @@ internal static class DataMigrationChecks
                 }
                 var pending = ".tractortool-migration.json." + request.Id + ".tmp";
                 Write(Target(paths), pending, "{ interrupted metadata");
+                var foreign = Path.Combine(Target(paths), $".tractortool-migration.json.{Guid.NewGuid():N}.tmp");
+                File.WriteAllText(foreign, "unrelated journal");
+                Assert(migration.ApplyAtStartup(manager, null, default).Error is not null);
+                Assert(migration.Snapshot.DataRoot is null && migration.Snapshot.Migration?.Id == request.Id);
+                Assert(File.ReadAllText(foreign) == "unrelated journal" && File.Exists(Path.Combine(Target(paths), pending)));
+                File.Delete(foreign);
+                migration.Retry();
                 var result = migration.ApplyAtStartup(manager, null, default); using var lease = result.TargetLease;
                 Assert(result.Error is null && migration.Snapshot.Migration is null && migration.Snapshot.DataRoot == Target(paths));
                 Assert(!File.Exists(Path.Combine(Target(paths), pending)));

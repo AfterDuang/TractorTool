@@ -446,6 +446,9 @@ internal partial class EnvironmentStorage<TDefinition, TPolicy>
         public long? InstalledBytes { get; init; }
         public Dictionary<string, string> GenerationHashes { get; init; } = [];
         public List<string> PreparingGenerations { get; init; } = [];
+
+        internal bool IsInstalledAt(string directory) => Generation is not null &&
+            string.Equals(InstalledRoot, Path.Combine(directory, Generation), StringComparison.OrdinalIgnoreCase);
     }
 
     internal static string PrepareRemovalDestination(string directory, EnvironmentRecord record)

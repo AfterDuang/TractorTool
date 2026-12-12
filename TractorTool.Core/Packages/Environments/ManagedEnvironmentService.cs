@@ -9,7 +9,6 @@ internal sealed record EnvironmentInstallPrompt<TDefinition>(TDefinition Definit
 internal sealed record EnvironmentListItem<TDefinition>(TDefinition Definition, PackagePhase Phase,
     string Error, string Directory, long? InstalledBytes, IReadOnlyList<string> Users, IReadOnlyList<string> RequiredBy,
     bool CanInstall, bool CanRemove, bool CanCancel);
-internal sealed record MigrationEnvironment<TDefinition>(string RelativeDirectory, TDefinition Definition);
 internal interface IManagedEnvironmentLease : IDisposable
 {
     string RuntimePath { get; }
@@ -27,7 +26,7 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
     private readonly IProcessRunner _processes;
     private readonly IAppLog _log;
     private readonly Func<string, bool> _sourceAllowed;
-    private readonly Func<string, TDefinition, Action<string>, CancellationToken, Task<EnvironmentRecord>> _install;
+    private readonly EnvironmentInstaller<TDefinition, TPolicy> _installer;
     private readonly object _gate = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly HashSet<Task> _operations = [];
@@ -44,12 +43,12 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
 
     public ManagedEnvironmentService(string packageRoot, string rid, IProcessRunner processes,
         IAppLog log, Func<string, bool> sourceAllowed,
-        Func<string, TDefinition, Action<string>, CancellationToken, Task<EnvironmentRecord>> install)
+        EnvironmentInstaller<TDefinition, TPolicy> installer)
     {
         packageRoot = AppPaths.Absolute(packageRoot);
         _root = Path.Combine(packageRoot, Policy.Folder); _rid = rid;
         _processes = processes; _log = log; _sourceAllowed = sourceAllowed;
-        _install = install;
+        _installer = installer;
         RecoverRemovedIdentities(_root, _log);
         try
         {
@@ -67,8 +66,7 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
                     continue;
                 }
                 var e = new Entry(record.Definition!, directory) { Record = record };
-                e.Phase = record.Generation is not null && Same(record.InstalledRoot, Path.Combine(directory, record.Generation))
-                    ? PackagePhase.Ready : PackagePhase.Failed;
+                e.Phase = record.IsInstalledAt(directory) ? PackagePhase.Ready : PackagePhase.Failed;
                 if (e.Phase != PackagePhase.Ready) e.Error = "依赖环境未完成，或位置变化后尚未重建。";
                 _entries.Add(record.Definition!.Identity, e);
             }
@@ -80,7 +78,6 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
             _log.Write(AppLogLevel.Warning, "Packages", _storageError, ex);
         }
     }
-
 
     public void UpdateReferences(IReadOnlyList<TDefinition> definitions, bool complete, string error)
     {
@@ -110,7 +107,7 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
                     e.Record?.Generation is { } generation ? Path.Combine(e.Directory, generation) : "",
                     e.Record?.InstalledBytes, e.Users.Keys.Order().ToArray(),
                     _references.Where(r => r.Identity == e.Definition.Identity).Select(r => $"{r.PluginName} ({r.PluginVersion})").Distinct().ToArray(),
-                    CanMaintain(e) && e.Users.Count == 0 && e.Requests == 0 && e.Phase != PackagePhase.Ready,
+                    CanMaintain(e) && e.Phase != PackagePhase.Ready,
                     CanRemove(e), e.Cancellation is not null)).ToArray();
     }
 
@@ -244,13 +241,8 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
                     Exception? failure = null;
                     try
                     {
-                        var record = await _install(e.Directory, e.Definition, message =>
+                        var record = await _installer.InstallAsync(e.Directory, e.Definition, message =>
                         { lock (_gate) e.Error = message; Notify(); }, e.Cancellation.Token).ConfigureAwait(false);
-                        e.Cancellation.Token.ThrowIfCancellationRequested();
-                        var prepared = Read(e.Directory);
-                        record = record with { GenerationHashes = prepared.GenerationHashes, PreparingGenerations =
-                            prepared.PreparingGenerations.Where(g => g != record.Generation).ToList() };
-                        Store(e.Directory).Save(record);
                         lock (_gate) { e.Record = record; e.Phase = PackagePhase.Ready; e.Error = ""; }
                         try { CleanGenerations(e.Directory, record); }
                         catch (Exception ex) { _log.Write(AppLogLevel.Warning, "Packages", $"{Policy.Name} 新环境已就绪，旧代次清理暂未完成。", ex); }
@@ -307,9 +299,7 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
                     {
                         // Validation can take time. Publish removal under the same gate as new persistent references.
                         EnsureRunning();
-                        if (!_referencesComplete || _storageError.Length != 0 || _cacheCleaning ||
-                            _references.Any(d => d.Identity == identity) || e.Users.Count != 0 || e.Requests != 0 ||
-                            e.Preparation is not null || !ReferenceEquals(e.Operation, completion.Task) ||
+                        if (!CanRemove(e, completion.Task) ||
                             !_entries.TryGetValue(identity, out var current) || !ReferenceEquals(current, e))
                             throw new InvalidOperationException("依赖环境的引用或使用状态已变化，未清理文件。");
                         Directory.Move(e.Directory, removed);
@@ -373,13 +363,14 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
         finally { lock (_gate) _operations.Remove(completion.Task); completion.TrySetResult(); Notify(); }
     }
 
-    private bool CanMaintain(Entry e) => _shutdown is null && !_cacheCleaning && _storageError.Length == 0 && e.Operation is null && e.Preparation is null;
-    private bool CanRemove(Entry e) => CanMaintain(e) && _referencesComplete && Directory.Exists(e.Directory) && e.Users.Count == 0 && e.Requests == 0 &&
-        !_references.Any(d => d.Identity == e.Definition.Identity);
+    private bool CanMaintain(Entry e, Task? operation = null) =>
+        _shutdown is null && !_cacheCleaning && _storageError.Length == 0 && ReferenceEquals(e.Operation, operation) &&
+        e.Preparation is null && e.Users.Count == 0 && e.Requests == 0;
+    private bool CanRemove(Entry e, Task? operation = null) => CanMaintain(e, operation) && _referencesComplete &&
+        !_references.Any(d => d.Identity == e.Definition.Identity) && Directory.Exists(e.Directory);
     private Entry Find(string identity) => _entries.TryGetValue(identity, out var entry) ? entry : throw new KeyNotFoundException("依赖环境记录不存在。");
     private void EnsureRunning() => ObjectDisposedException.ThrowIf(_shutdown is not null, this);
     private void RequireStorage() { if (_storageError.Length != 0) throw new InvalidOperationException(_storageError); }
-    private static bool Same(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
     private static void Reserve(Entry e, string owner) => e.Users[owner] = e.Users.GetValueOrDefault(owner) + 1;
     private static void Release(Entry e, string owner) { if (--e.Users[owner] == 0) e.Users.Remove(owner); }
     private static void Observe(Task task) => _ = task.ContinueWith(t => _ = t.Exception,
@@ -430,7 +421,7 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
         public async Task<ProcessResult> RunAsync(ProcessRequest request, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(request);
-            if (!Same(Path.GetFullPath(request.ExecutablePath), RuntimePath))
+            if (!string.Equals(Path.GetFullPath(request.ExecutablePath), RuntimePath, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("依赖环境租约只允许调用自身的解释器。");
             var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (service._gate)

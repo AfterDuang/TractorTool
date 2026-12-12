@@ -84,6 +84,8 @@ TractorTool.Plugins.Example/
 
 上述 API 兼容以 Avalonia 基线匹配为前提，包括补丁版本；共享程序集装载还会核对实际 AssemblyVersion。升级宿主 Avalonia 时，插件须同步编译引用和清单，引用新发布 SDK 重新打包，不能只修改旧 ZIP 的清单。向已有安装发布时增加插件自身版本，先启动新宿主，再安装匹配的新插件 ZIP 并显式退出重启；旧宿主拒绝新基线包，新宿主也拒绝旧基线包。宿主安装器保留原 Plugins，不自动替换已装插件；全新分发目录可直接附带匹配版本。当前升级产物见[开发入口](DEVELOPMENT.md#avalonia-1216-upgrade)。
 
+`apiVersion` 和 `uiApiVersion` 使用规范的 `主版本.次版本`，按整数比较两个分量，例如 `1.10` 高于 `1.9`。宿主按当前 SDK 上限及所用能力的最低版本检查。[打包脚本](../scripts/Read-PluginManifest.ps1) 预检清单中的依赖能力，安装和装载仍由[宿主兼容检查](../TractorTool.Core/Plugins/PluginManifest.cs)裁定。
+
 管理页已提供本地 ZIP 安装/更新、启用/禁用、卸载与可用时回退，重启生效。活动版本由安装目录的管理记录明确指定；未纳入管理的多个同 ID 候选仍报告冲突，不自动选最高版本。旧 `disabledPlugins` 只用于未管理插件，接管后的状态以管理记录为准。禁用、不兼容、损坏的插件只显示清单状态，不为了获取名称而执行入口。
 
 “清理历史版本”按用户确认列表在重启时删除旧程序并解除回退引用，保留当前版本、插件数据、恢复快照和已装依赖。旧回退代码已手动删除时也可通过此入口解除遗留记录；不要自行修改 `.management`。Python/Node 环境仍按插件版本及锁定身份分别管理，清理旧程序不会合并环境；不再被引用的旧环境由用户在 Packages 单独清理。
@@ -134,9 +136,9 @@ ZIP 必须直接以 `plugin.json` 为根，不再套一层插件目录。当前�
 
 ## 4. 初始化、页面与生命周期
 
-1. 入口实现 `IPlugin.InitializeAsync(PluginContext, CancellationToken)`、`StopAsync`、`DisposeAsync`。构造函数和注册函数保持轻量，I/O 与等待采用异步方式，不同步卡住 UI 线程。
+1. 入口实现 `IPlugin.InitializeAsync(PluginContext, CancellationToken)`、`StopAsync`、`DisposeAsync`。构造函数和注册函数保持轻量，I/O 与等待采用异步方式，不同步卡住 UI 线程。 宿主可同时等待多个插件初始化，不能假定其他插件已经就绪或依赖它们的启动顺序。
 2. 实现 `IPluginUiModule.RegisterPages`，调用 `AddNavigationPage` / `AddSettingsPage` 注册稳定页面 ID、标题和工厂；可通过 `PluginPageOptions` 提供图标和说明。具体调用形状见 [示例入口](../tests/IndependentPlugin/ProbePlugin.cs)。
-3. 宿主先初始化再暂存页面注册，并注册可选托盘菜单，整次成功后提交；注册失败不会留下半份导航或菜单。页面工厂返回未挂到其他父控件的新页面，并设置自己的 DataContext。
+3. 宿主先初始化再暂存页面注册，并注册可选托盘菜单，整次成功后提交；注册失败不会留下半份导航或菜单。仅在注册回调期间添加页面及菜单，返回后不再修改。已就绪入口可以先打开，最终按发现顺序排列。页面工厂返回未挂到其他父控件的新页面，并设置自己的 DataContext。
 4. 页面离开使用 `IPluginPageLifetime.OnNavigatedFrom` 解除订阅、释放显示资源。页面、有限任务、常驻服务分别拥有生命周期；不得在离页/隐藏窗口时取消后台业务。
 5. 可选常驻活动实现 `IPluginBackgroundService.RunAsync`，响应停止令牌。清理必须兼容初始化部分失败和退出竞争，不能留下未观察的后台异常。
 6. 停止并等待插件拥有的工作结束后再释放资源。宿主有有界退出等待，不能把它当作安全强杀线程或保证磁盘写入成功的机制；同步卡死的可信插件仍可能影响进程。
@@ -194,6 +196,8 @@ RunAsync 在后台线程调用业务回调，回调通过 IProgress 报告百分
 插件在用户使用功能时调用 `TryRequestAsync`，由宿主复用已有包，或解析可信源并确认下载、安装。用户选择“先不安装”正常返回 `null`，插件保留输入并结束本次操作，不作为异常；调用方 token 取消仍抛出 `OperationCanceledException`，未提供的版本/平台抛出 `NotSupportedException`。旧 API 1.3 `RequestAsync` 的签名与拒绝时抛取消异常的语义保持兼容，新插件使用 1.4。失败应在功能页显示可处理状态。插件不自建下载器。安装包独立于插件保留，宿主设置统一清理未引用包。
 
 清单声明固定包身份及 GitHub 安装资料，详见下节。插件初始化不自动下载、不执行安装脚本、不持有无业务需要的长期租约。GitHub 接入扩展的是 JSON 字段，未改变 PackageReference/Contracts ABI；仅 API 1.4 声明不能证明旧宿主具备此解析能力，应使用[当前宿主构建](DEVELOPMENT.md#local-artifacts)。
+
+工具和 DLL 的下载资料须由当前版本声明。待激活和可回退版本可保护已有依赖免于清理，但不会为当前版本补充下载或修复地址。旧工具仅有 `id/version` 时，宿主可以依据匹配的回退清单核对旧收据与已安装文件。
 
 通过 `context.Packages` 查询 [PackageStatus](../TractorTool.Contracts/Packages/IExternalPackageService.cs)，在实际使用工具时取得租约。下例与后文清单使用同一个机制夹具：
 

@@ -29,9 +29,23 @@ internal static class NativeArchiveChecks
             string directory;
             await using (var service = Create(path, http, fixture.Recipe))
             {
+                var first = fixture.Recipe.Archives[0].Url;
+                var second = fixture.Recipe.Archives[1].Url;
+                fixture.OnRequest = (url, _) =>
+                {
+                    if (url != second) return;
+                    var progress = service.GetStatus(Key);
+                    Require(progress.DownloadedBytes == fixture.Content[first].Length && progress.TotalBytes is null,
+                        "Before the last response, progress must retain the first archive without claiming a final total.");
+                };
                 using var scope = Scope(service);
                 using var lease = await scope.TryRequestAsync(Key);
                 Require(lease is not null, "The approved runtime must be installed.");
+                var installed = service.GetStatus(Key);
+                var bytes = fixture.Content[first].LongLength + fixture.Content[second].LongLength;
+                Require(installed.DownloadedBytes == bytes && installed.TotalBytes == bytes,
+                    "Download progress must include both archives.");
+                fixture.OnRequest = null;
                 directory = lease!.Directory;
                 Require(lease.Libraries["runtime"] == Path.Combine(directory, "bin", "runtime.dll"), "The DLL entrypoint must use the mapped path.");
                 Require(File.ReadAllText(Resource(directory)) == "original", "The second archive's resource must be included.");

@@ -21,6 +21,19 @@ internal static class LogChecks
             IAppLog legacy = new LegacyLog();
             legacy.Write(AppLogLevel.Warning, "Test", "default method keeps legacy provider compatible");
         });
+        check("Concurrent log writers publish the same order to disk and snapshots", () =>
+        {
+            var log = new AppLog(DirectoryFor("concurrent"));
+            Parallel.For(0, 4, worker =>
+            {
+                for (var i = 0; i < 20; i++)
+                    log.Write(i == 0 ? AppLogLevel.Error : AppLogLevel.Info, $"worker-{worker}", $"entry-{i}");
+            });
+            var snapshot = log.Snapshot();
+            Assert(snapshot.UnreadErrors == 4 && snapshot.Entries.Count == 80);
+            Assert(snapshot.Entries.Select(e => e.Id).SequenceEqual(Enumerable.Range(1, 80).Select(i => (long)i)));
+            Assert(File.ReadAllLines(log.FilePath).SequenceEqual(snapshot.Entries.Select(e => e.Text)));
+        });
         check("Read clears all current errors without deleting records; later errors alert again", () =>
         {
             var log = new AppLog(DirectoryFor("badge"));

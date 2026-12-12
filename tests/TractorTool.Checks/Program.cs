@@ -1,5 +1,6 @@
 using System.Text.Json;
 using TractorTool.Core.Logging;
+using TractorTool.Core.Packages;
 using TractorTool.Core.Plugins;
 using TractorTool.Core.Storage;
 
@@ -255,21 +256,13 @@ Check("Package paths accept ordinary nested dependencies", () =>
 Check("Reject unknown manifest schema", () => Throws<InvalidDataException>(() => ManifestValidator.Validate(manifest with { SchemaVersion = 2 }, dir)));
 Check("Reject null platform/dependency fields", () => { Throws<InvalidDataException>(() => ManifestValidator.Validate(manifest with { SupportedPlatforms = null! }, dir)); Throws<InvalidDataException>(() => ManifestValidator.Validate(manifest with { Dependencies = null! }, dir)); });
 Check("Exact SDK baseline compatibility", () => { Assert(compatibility.Check(manifest) is null); Assert(compatibility.Check(manifest with { ApiVersion = "2.0" }) is not null); Assert(compatibility.Check(manifest with { UiApiVersion = "2.0" }) is not null); Assert(compatibility.Check(manifest with { AvaloniaVersion = "11.3.0" }) is not null); });
-Check("API 1.11 accepts archive, Node, Python, native, process and legacy plugins", () =>
+Check("Contracts API accepts every supported minor and rejects future or noncanonical versions", () =>
 {
-    Assert(compatibility.Check(manifest with { ApiVersion = "1.1" }) is null);
-    Assert(compatibility.Check(manifest with { ApiVersion = "1.0" }) is null);
-    Assert(compatibility.Check(manifest with { ApiVersion = "1.2" }) is null);
-    Assert(compatibility.Check(manifest with { ApiVersion = "1.3" }) is null);
-    Assert(compatibility.Check(manifest with { ApiVersion = "1.4" }) is null);
-    Assert(compatibility.Check(manifest with { ApiVersion = "1.5" }) is null);
-    Assert(compatibility.Check(manifest with { ApiVersion = "1.6" }) is null);
-    Assert(compatibility.Check(manifest with { ApiVersion = "1.7" }) is null);
-    Assert(compatibility.Check(manifest with { ApiVersion = "1.8" }) is null);
-    Assert(compatibility.Check(manifest with { ApiVersion = "1.9" }) is null);
-    Assert(compatibility.Check(manifest with { ApiVersion = "1.10" }) is null);
-    Assert(compatibility.Check(manifest with { ApiVersion = "1.11" }) is null);
-    foreach (var unsupported in new[] { "1.12", "1.011", "1.11.0" })
+    var current = Version.Parse(TractorTool.Contracts.PluginApi.Version);
+    Assert(current >= new Version(1, 11));
+    for (var minor = 0; minor <= current.Minor; minor++)
+        Assert(compatibility.Check(manifest with { ApiVersion = $"1.{minor}" }) is null);
+    foreach (var unsupported in new[] { $"1.{current.Minor + 1}", "1.011", "1.11.0", "1.1 ", "0.9" })
         Assert(compatibility.Check(manifest with { ApiVersion = unsupported }) is not null);
 });
 Check("Package dependencies validate shape and API without requiring an available source", () =>
@@ -278,28 +271,32 @@ Check("Package dependencies validate shape and API without requiring an availabl
     Assert(compatibility.Check(packageManifest) is null);
     Assert(compatibility.Check(packageManifest with { ApiVersion = "1.4" }) is null);
     Assert(compatibility.Check(packageManifest with { ApiVersion = "1.5" }) is null);
-    Assert(compatibility.Check(packageManifest with { ApiVersion = "1.1" }) is not null);
+    var legacy = packageManifest with { ApiVersion = "1.1" };
+    ManifestValidator.Validate(legacy, dir);
+    Assert(compatibility.Check(legacy) is not null);
+    var recipe = new PackageDownload("win-x64", "Fixture/tool", "v9.0.2", "tool.zip", new string('a', 64),
+        "Tool", "Tool", "MIT", new Dictionary<string, PackageTool> { ["tool"] = new("bin/tool.exe", "tool version 9.0.2") });
+    var complete = packageManifest with { Dependencies = [new("FFmpeg", "9.0.2") { Downloads = [recipe] }] };
+    ManifestValidator.Validate(complete, dir);
+    Throws<InvalidDataException>(() => ManifestValidator.Validate(complete with { ApiVersion = legacy.ApiVersion }, dir));
     Assert(compatibility.Check(packageManifest with { Dependencies = [new("Unknown", "1.0.0")] }) is null);
     Throws<InvalidDataException>(() => ManifestValidator.Validate(packageManifest with { Dependencies = [new("../escape", "1.0.0")] }, dir));
     Throws<InvalidDataException>(() => ManifestValidator.Validate(packageManifest with { Dependencies = [new("FFmpeg", "9.0.2"), new("FFmpeg", "9.0.2")] }, dir));
 });
-Check("UI 1.1 preserves legacy pages but old hosts reject new SDK", () => {
-    var current = new HostCompatibility("windows", "win-x64", "1.1", "12.1.2");
-    Assert(current.Check(manifest) is null);
-    Assert(current.Check(manifest with { UiApiVersion = "1.1" }) is null);
-    Assert(current.Check(manifest with { UiApiVersion = "1.2" }) is not null);
-    Assert(compatibility.Check(manifest with { UiApiVersion = "1.1" }) is not null);
+Check("UI compatibility uses the host's exact major and numeric minor, including double digits", () =>
+{
+    for (var hostMinor = 0; hostMinor <= 10; hostMinor++)
+    {
+        var host = compatibility with { UiApiVersion = $"1.{hostMinor}" };
+        for (var required = 0; required <= hostMinor; required++)
+            Assert(host.Check(manifest with { UiApiVersion = $"1.{required}" }) is null);
+        Assert(host.Check(manifest with { UiApiVersion = $"1.{hostMinor + 1}" }) is not null);
+    }
 });
-Check("UI 1.2 accepts existing SDKs and rejects unknown icon contracts", () => {
-    var current = new HostCompatibility("windows", "win-x64", "1.2", "12.1.2");
-    foreach (var ui in new[] { "1.0", "1.1", "1.2" }) Assert(current.Check(manifest with { UiApiVersion = ui }) is null);
-    Assert(current.Check(manifest with { UiApiVersion = "1.3" }) is not null);
-    Assert(new HostCompatibility("windows", "win-x64", "1.1", "12.1.2").Check(manifest with { UiApiVersion = "1.2" }) is not null);
-});
-Check("UI 1.3 retains old pages and rejects future header contracts", () => {
-    var current = new HostCompatibility("windows", "win-x64", "1.3", "12.1.2");
-    foreach (var ui in new[] { "1.0", "1.1", "1.2", "1.3" }) Assert(current.Check(manifest with { UiApiVersion = ui }) is null);
-    Assert(current.Check(manifest with { UiApiVersion = "1.4" }) is not null);
+Check("UI compatibility rejects noncanonical pairs even on exact matches", () =>
+{
+    foreach (var invalid in new[] { "1.01", "1.0.0", "1.0 ", "1", "1.x" })
+        Assert((compatibility with { UiApiVersion = invalid }).Check(manifest with { UiApiVersion = invalid }) is not null);
 });
 Check("Platform compatibility", () => { Assert(compatibility.Check(manifest with { SupportedPlatforms = ["linux"] }) is not null); Assert(compatibility.Check(manifest with { SupportedPlatforms = ["win-x64"] }) is null); });
 Check("Missing DLL becomes load failure", () => { WriteManifest(manifest); var host = new PluginHost(paths, compatibility, new AppLog(paths.LogRoot)); host.Discover([]); host.LoadAsync((_, _) => throw new Exception("must not register")).GetAwaiter().GetResult(); Assert(host.Records.Single().State == PluginState.Failed); host.DisposeAsync().AsTask().GetAwaiter().GetResult(); });

@@ -30,34 +30,50 @@ public sealed record PluginManifest
 
 public sealed record HostCompatibility(string Platform, string Rid, string UiApiVersion, string AvaloniaVersion)
 {
-    private static readonly string[] UiApiVersions = ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6"];
+    private const int PackageMinor = 2;
+    private const int NativeLibraryMinor = 8;
+    private const int PythonMinor = 9;
+    private const int NodeMinor = 10;
+    private const int NativeArchiveMinor = 11;
 
-    internal static bool SupportsApi(string value, int minimumMinor = 0) =>
-        Version.TryParse(value, out var version) && version.Major == 1 && version.Minor >= minimumMinor &&
-        version.Build == -1 && version.ToString() == value && version <= Version.Parse(PluginApi.Version);
+    // Manifest versions are canonical major.minor pairs, not decimal numbers or arbitrary System.Version strings.
+    private static int SupportedMinor(string requested, string current) =>
+        Version.TryParse(requested, out var version) && version.Build == -1 && version.ToString() == requested &&
+        Version.TryParse(current, out var maximum) && maximum.Build == -1 && maximum.ToString() == current &&
+        version.Major == maximum.Major && version <= maximum ? version.Minor : -1;
+
+    internal static bool SupportsNativeLibraries(string apiVersion) =>
+        SupportedMinor(apiVersion, PluginApi.Version) >= NativeLibraryMinor;
 
     public string? Check(PluginManifest manifest)
     {
-        var requiredUi = Array.IndexOf(UiApiVersions, manifest.UiApiVersion);
-        var supportedUi = manifest.UiApiVersion == UiApiVersion ||
-            requiredUi >= 0 && requiredUi < Array.IndexOf(UiApiVersions, UiApiVersion);
-        var supportedApi = SupportsApi(manifest.ApiVersion);
-        if (!supportedApi || !supportedUi)
+        var api = SupportedMinor(manifest.ApiVersion, PluginApi.Version);
+        if (api < 0 || SupportedMinor(manifest.UiApiVersion, UiApiVersion) < 0)
             return $"协议不兼容：需要 API {manifest.ApiVersion} / UI {manifest.UiApiVersion}，宿主为 {PluginApi.Version} / {UiApiVersion}";
         if (manifest.AvaloniaVersion != AvaloniaVersion)
             return $"Avalonia 版本不兼容：插件 {manifest.AvaloniaVersion}，宿主 {AvaloniaVersion}";
         if (!manifest.SupportedPlatforms.Contains(Platform, StringComparer.OrdinalIgnoreCase) &&
             !manifest.SupportedPlatforms.Contains(Rid, StringComparer.OrdinalIgnoreCase))
             return $"不支持当前平台 {Rid}";
-        if (manifest.Dependencies.Length != 0 && manifest.ApiVersion is "1.0" or "1.1") return "使用外部工具必须声明 API 1.2 或更高。";
-        if (manifest.Dependencies.Any(d => d.Downloads.Any(p => p.Kind == PackageKind.NativeLibrary)) && !SupportsApi(manifest.ApiVersion, 8))
-            return "使用原生运行库必须声明 API 1.8 或更高。";
-        if (manifest.Dependencies.Any(d => d.Downloads.Any(p => p.Archives.Count != 0)) && !SupportsApi(manifest.ApiVersion, 11))
-            return "使用原生归档组合必须声明 API 1.11 或更高。";
-        if (manifest.PythonEnvironments.Length != 0 && !SupportsApi(manifest.ApiVersion, 9))
-            return "使用 Python 环境必须声明 API 1.9 或更高。";
-        if (manifest.NodeEnvironments.Length != 0 && !SupportsApi(manifest.ApiVersion, 10))
-            return "使用 Node 环境必须声明 API 1.10 或更高。";
+        return CheckDeclaredFeatures(manifest, api, allowLegacyReferences: false);
+    }
+
+    // Old id/version references remain readable for discovery. New declarations carry their own API requirements.
+    internal static string? CheckDeclaredFeatures(PluginManifest manifest) =>
+        CheckDeclaredFeatures(manifest, SupportedMinor(manifest.ApiVersion, PluginApi.Version), allowLegacyReferences: true);
+
+    private static string? CheckDeclaredFeatures(PluginManifest manifest, int api, bool allowLegacyReferences)
+    {
+        if (api < PackageMinor && manifest.Dependencies.Any(d => !allowLegacyReferences || d.Downloads.Length != 0))
+            return $"使用外部工具必须声明 API 1.{PackageMinor} 或更高。";
+        if (api < NativeLibraryMinor && manifest.Dependencies.Any(d => d.Downloads.Any(p => p.Kind == PackageKind.NativeLibrary)))
+            return $"使用原生运行库必须声明 API 1.{NativeLibraryMinor} 或更高。";
+        if (api < NativeArchiveMinor && manifest.Dependencies.Any(d => d.Downloads.Any(p => p.Archives.Count != 0)))
+            return $"使用原生归档组合必须声明 API 1.{NativeArchiveMinor} 或更高。";
+        if (api < PythonMinor && manifest.PythonEnvironments.Length != 0)
+            return $"使用 Python 环境必须声明 API 1.{PythonMinor} 或更高。";
+        if (api < NodeMinor && manifest.NodeEnvironments.Length != 0)
+            return $"使用 Node 环境必须声明 API 1.{NodeMinor} 或更高。";
         return null;
     }
 }
@@ -110,24 +126,17 @@ public static class ManifestValidator
                 _ = (download ?? throw new InvalidDataException("依赖下载资料为空。")).Definition(dependency.Package);
             if (dependency.Downloads.Select(d => d.Kind).Distinct().Count() > 1)
                 throw new InvalidDataException("同一依赖在不同平台必须声明相同的包类型。");
-            if (dependency.Downloads.Any(d => d.Kind == PackageKind.NativeLibrary) && !HostCompatibility.SupportsApi(m.ApiVersion, 8))
-                throw new InvalidDataException("使用原生运行库必须声明 API 1.8 或更高。");
-            if (dependency.Downloads.Any(d => d.Archives.Count != 0) && !HostCompatibility.SupportsApi(m.ApiVersion, 11))
-                throw new InvalidDataException("使用原生归档组合必须声明 API 1.11 或更高。");
         }
         if (m.PythonEnvironments is null || m.PythonEnvironments.Length > 8 ||
             m.PythonEnvironments.Any(p => p is null) ||
             m.PythonEnvironments.Select(p => p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != m.PythonEnvironments.Length)
             throw new InvalidDataException("Python 环境声明无效、过多或重复。");
-        if (m.PythonEnvironments.Length != 0 && !HostCompatibility.SupportsApi(m.ApiVersion, 9))
-            throw new InvalidDataException("使用 Python 环境必须声明 API 1.9 或更高。");
-        foreach (var environment in m.PythonEnvironments) PythonEnvironmentDefinitions.ValidateDeclaration(environment);
         if (m.NodeEnvironments is null || m.NodeEnvironments.Length > 8 ||
             m.NodeEnvironments.Any(p => p is null) ||
             m.NodeEnvironments.Select(p => p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != m.NodeEnvironments.Length)
             throw new InvalidDataException("Node 环境声明无效、过多或重复。");
-        if (m.NodeEnvironments.Length != 0 && !HostCompatibility.SupportsApi(m.ApiVersion, 10))
-            throw new InvalidDataException("使用 Node 环境必须声明 API 1.10 或更高。");
+        if (HostCompatibility.CheckDeclaredFeatures(m) is { } error) throw new InvalidDataException(error);
+        foreach (var environment in m.PythonEnvironments) PythonEnvironmentDefinitions.ValidateDeclaration(environment);
         foreach (var environment in m.NodeEnvironments) NodeEnvironmentDefinitions.ValidateDeclaration(environment);
         _ = EntryPath(m, directory);
     }

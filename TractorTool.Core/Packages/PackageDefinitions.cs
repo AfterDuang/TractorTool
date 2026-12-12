@@ -92,4 +92,17 @@ public static class PackageDefinitions
             throw new InvalidDataException("依赖包定义过大，无法保存完整安装记录。");
     }
 
+    internal static void RequireSameArtifact(PackageDefinition previous, PackageDefinition next)
+    {
+        // Legacy receipts may point to an upstream mirror; identical bytes and tool contracts can be reused.
+        if (previous.Package != next.Package || previous.Rid != next.Rid || previous.Kind != next.Kind ||
+            (previous.Archives.Count == 0) != (next.Archives.Count == 0) ||
+            !string.Equals(previous.Sha256, next.Sha256, StringComparison.OrdinalIgnoreCase) ||
+            previous.Libraries.Count != next.Libraries.Count || previous.Libraries.Any(p =>
+                !next.Libraries.TryGetValue(p.Key, out var path) || p.Value != path) ||
+            previous.Tools.Count != next.Tools.Count || previous.Tools.Any(p => !next.Tools.TryGetValue(p.Key, out var tool) ||
+                p.Value.Path != tool.Path || p.Value.VersionPrefix != tool.VersionPrefix || p.Value.Output != tool.Output ||
+                !(p.Value.Arguments ?? ["-version"]).SequenceEqual(tool.Arguments ?? ["-version"])))
+            throw new InvalidDataException($"{previous.Package.Id} {previous.Package.Version} 的下载声明冲突，请插件作者使用新的包版本或独立标识。");
+    }
 }

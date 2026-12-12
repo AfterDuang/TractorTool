@@ -6,13 +6,13 @@ using TractorTool.Core.Packages.Environments;
 namespace TractorTool.Core.Packages.Python;
 
 internal sealed class PythonEnvironmentInstaller(HttpClient http, IProcessRunner processes, string cache)
+    : EnvironmentInstaller<PythonEnvironmentDefinition, PythonEnvironmentPolicy>
 {
-    internal async Task<PythonEnvironmentStorage.EnvironmentRecord> InstallAsync(string directory,
+    internal override Task<EnvironmentRecord> InstallAsync(string directory,
         PythonEnvironmentDefinition definition, Action<string> phase, CancellationToken token)
     {
         PythonEnvironmentDefinitions.Validate(definition);
-        var generation = PythonEnvironmentStorage.NewGeneration(directory, definition.Identity);
-        try
+        return InstallGenerationAsync(directory, definition, phase, token, async generation =>
         {
             PythonCacheStorage.Ensure(cache);
             var inputs = Path.Combine(generation, "inputs"); Directory.CreateDirectory(inputs);
@@ -79,26 +79,7 @@ internal sealed class PythonEnvironmentInstaller(HttpClient http, IProcessRunner
                     throw new InvalidDataException("Python 解释器版本或隔离目录校验失败。");
             }
             await RunUv("pip", "check", "--python", environmentPython, "--offline", "--no-python-downloads");
-            phase("正在校验环境文件…");
-            var (hash, bytes) = await PythonEnvironmentStorage.WriteManifestAsync(generation, token).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            return new() { Definition = definition, Generation = Path.GetFileName(generation), InstalledRoot = generation,
-                ManifestHash = hash, InstalledBytes = bytes, GenerationHashes = new() { [Path.GetFileName(generation)] = hash } };
-        }
-        catch
-        {
-            // The marker is written before any tool runs. Never remove another directory or follow a link.
-            try
-            {
-                PythonEnvironmentStorage.CheckGeneration(generation, definition.Identity);
-                RemoveManagedMinorAlias(Path.Combine(generation, "python"), definition.PythonVersion);
-                PackageFiles.DeleteOwnedTree(directory, generation, PythonEnvironmentStorage.OwnerFile);
-                PythonEnvironmentStorage.DeleteGenerationManifest(generation);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-            throw;
-        }
+        });
     }
 
     internal static void RemoveManagedMinorAlias(string installDirectory, string version)

@@ -5,6 +5,9 @@ internal static class DataDirectories
     internal static readonly string[] PersistentNames = ["Config", "Data", "Packages", "Logs"];
     internal static readonly string[] OwnedNames = [.. PersistentNames, "Cache"];
 
+    internal static bool Same(string a, string b) => string.Equals(AppPaths.Absolute(a), AppPaths.Absolute(b),
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
     // Directory.Exists also returns false for inaccessible paths; that must not authorize a reset.
     internal static bool Exists(string root)
     {

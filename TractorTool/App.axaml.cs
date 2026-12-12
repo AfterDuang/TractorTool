@@ -53,8 +53,9 @@ public partial class App : Application
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             var window = new MainWindow();
             if (OperatingSystem.IsWindows())
+                // A timed-out shutdown may itself be waiting on log I/O. Never wait for it again in WM_ENDSESSION.
                 _sessionShutdown = new WindowsSessionShutdown(EndWindowsSession,
-                    ex => WriteHostLog("系统退出清理未完成，保留恢复记录供下次启动处理。", ex));
+                    ex => _ = Task.Run(() => WriteHostLog("系统退出清理未完成，保留恢复记录供下次启动处理。", ex)));
             window.ShowStartup("正在启动 TractorTool…");
             _startup = new CancellationTokenSource();
             window.Closing += (_, e) =>
@@ -147,10 +148,10 @@ public partial class App : Application
                 _migrationLease = result.TargetLease; // Keep both roots exclusively owned until process exit.
                 startup.Token.ThrowIfCancellationRequested();
                 result.Paths.EnsureDataDirectories();
-                return (result.Paths, result.Error, result.Warning, managementError, Migrated: requested && result.Error is null);
+                return PrepareServices(result, compatibility, requested, managementError, startup.Token);
             });
             startup.Token.ThrowIfCancellationRequested();
-            ConfigureMainWindow(window, prepared.Paths, compatibility, prepared.managementError, prepared.Error, prepared.Warning, prepared.Migrated);
+            ConfigureMainWindow(window, prepared.Paths, prepared.Store, prepared.Settings);
             startup.Token.ThrowIfCancellationRequested();
             _startup = null;
             _ready = true;
@@ -183,19 +184,23 @@ public partial class App : Application
         finally { startup.Dispose(); }
     }
 
-    private void ConfigureMainWindow(MainWindow window, AppPaths paths, HostCompatibility compatibility, string? managementError, string? migrationError, string? migrationWarning, bool migrated)
+    // The startup worker owns service creation until the UI resumes or starts partial shutdown.
+    private (AppPaths Paths, JsonFileStore<HostSettings> Store, HostSettings Settings) PrepareServices(
+        DataMigrationResult migration, HostCompatibility compatibility, bool requested, string? managementError, CancellationToken token)
     {
-        _log = new AppLog(paths.LogRoot, pruneFiles: migrationError is null);
-        if (migrationError is not null) _log.Write(AppLogLevel.Error, "Storage", migrationError);
-        else if (migrationWarning is not null) _log.Write(AppLogLevel.Warning, "Storage", migrationWarning);
-        else if (migrated) _log.Write("Storage", "应用数据迁移完成，旧业务数据已清理，插件程序位置不变。");
+        token.ThrowIfCancellationRequested();
+        var paths = migration.Paths;
+        _log = new AppLog(paths.LogRoot, pruneFiles: migration.Error is null);
+        if (migration.Error is not null) _log.Write(AppLogLevel.Error, "Storage", migration.Error);
+        else if (migration.Warning is not null) _log.Write(AppLogLevel.Warning, "Storage", migration.Warning);
+        else if (requested) _log.Write("Storage", "应用数据迁移完成，旧业务数据已清理，插件程序位置不变。");
         if (paths.MissingDataRoot is { } missing)
             _log.Write(AppLogLevel.Warning, "Storage", $"已因原数据目录缺失而重置：{missing}。当前使用默认目录：{paths.DataRoot}；如需更换位置，请重新迁移。");
         _log.Write("Host", $"启动：Version={AppInfo.Version}; AppRoot={paths.AppRoot}; DataRoot={paths.DataRoot}; Bootstrap={paths.BootstrapFile}");
         var store = new JsonFileStore<HostSettings>(Path.Combine(paths.ConfigRoot, "settings.json"), HostSettings.Validate);
         var settings = store.Load();
+        token.ThrowIfCancellationRequested();
         _tasks = new BackgroundTaskService(Path.Combine(paths.DataRoot, "Data", "tasks.json"), _log);
-        ThemeService.Apply(settings);
         _packageHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
         _packageProcesses = new ProcessRunner("Packages", _log, OperatingSystem.IsWindows() ? WindowsProcessSession.Start :
             _ => throw new PlatformNotSupportedException("当前平台尚未提供受管理的工具进程适配器。"));
@@ -204,9 +209,16 @@ public partial class App : Application
         _plugins = new PluginHost(paths, compatibility, _log,
             OperatingSystem.IsWindows() ? WindowsProcessSession.Start : null, _packages, _tasks);
         if (managementError is not null) _plugins.Discover([], startupError: managementError);
-        _tray = new TrayService(Restore, ExitAsync, _log, Program.LaunchArguments.Contains("--no-tray"));
-        _vm = new MainViewModel(paths, _plugins, _log, new SettingsViewModel(paths, store, settings, _log, _packages, _pluginManager), ExitAsync,
-            managementError is null ? _pluginManager : null, settings.DisabledPlugins, _packages, _tasks, _tray);
+        return (paths, store, settings);
+    }
+
+    private void ConfigureMainWindow(MainWindow window, AppPaths paths, JsonFileStore<HostSettings> store, HostSettings settings)
+    {
+        ThemeService.Apply(settings);
+        var log = _log!;
+        _tray = new TrayService(Restore, ExitAsync, log, Program.LaunchArguments.Contains("--no-tray"));
+        _vm = new MainViewModel(paths, _plugins!, log, new SettingsViewModel(paths, store, settings, log, _packages, _pluginManager), ExitAsync,
+            _pluginManager, settings.DisabledPlugins, _packages, _tasks, _tray);
         window.DataContext = _vm;
     }
 

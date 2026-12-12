@@ -92,9 +92,17 @@ internal static class NodeContractsChecks
             Require(File.ReadAllText(settings) == original);
             using var http = new HttpClient(new NoNetwork());
             await using var service = Create(path, http, settings);
-            var allowed = typeof(ExternalPackageService).GetMethod("IsPythonSourceAllowed", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-            Require(!(bool)allowed.Invoke(service, ["https://unknown.example.com/simple/"])!);
-            service.RemoveSource(service.GetSources().Single(s => s.Name == "Legacy long index"));
+            var allowed = typeof(ExternalPackageService)
+                .GetMethod("IsPythonSourceAllowed", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .CreateDelegate<Func<string, bool>>(service);
+            var before = service.GetSources();
+            var legacy = before.Single(s => s.Name == "Legacy long index");
+            Require(allowed(legacy.Url));
+            Require(!allowed(before.Single(s => s.Name == "Node mirror").Url));
+            Require(!allowed("https://unknown.example.com/simple/"));
+            service.RemoveSource(legacy);
+            Require(!allowed(legacy.Url));
+            Require(before.Contains(legacy) && !service.GetSources().Contains(legacy));
             Require(ExternalPackageService.ReadConfiguredSources(settings).All(s => s.Name != "Legacy long index"));
         });
 

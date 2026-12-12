@@ -11,7 +11,7 @@ namespace TractorTool.Services;
 public sealed class TrayService : IDisposable
 {
     private TrayIcon? _icon;
-    private readonly List<PluginTrayMenu> _plugins = [];
+    private readonly List<(int Order, PluginTrayMenu Menu)> _plugins = [];
     private readonly NativeMenuItemSeparator _pluginSeparator = new();
     private readonly AppLog _log;
     private bool _disposed;
@@ -42,7 +42,7 @@ public sealed class TrayService : IDisposable
 
     public IAsyncDisposable? Register(PluginRecord record, IPlugin plugin) => Register(record, plugin, null);
 
-    public IAsyncDisposable? Register(PluginRecord record, IPlugin plugin, Func<bool>? canCommit)
+    public IAsyncDisposable? Register(PluginRecord record, IPlugin plugin, Func<bool>? canCommit, int order = 0)
     {
         Avalonia.Threading.Dispatcher.UIThread.VerifyAccess();
         if (plugin is not IPluginTrayModule module) return null;
@@ -58,14 +58,16 @@ public sealed class TrayService : IDisposable
             menu.Commit(() =>
             {
                 Menu.Items.Remove(menu.Group);
-                _plugins.Remove(menu);
+                _plugins.Remove((order, menu));
                 if (_plugins.Count == 0) Menu.Items.Remove(_pluginSeparator);
             });
             if (menu.Group.Menu!.Items.Count > 0)
             {
                 if (_plugins.Count == 0) Menu.Items.Insert(1, _pluginSeparator);
-                _plugins.Add(menu);
-                Menu.Items.Insert(Menu.Items.Count - 2, menu.Group);
+                var index = _plugins.FindIndex(p => p.Order > order);
+                if (index < 0) index = _plugins.Count;
+                _plugins.Insert(index, (order, menu));
+                Menu.Items.Insert(index + 2, menu.Group);
             }
             return menu;
         }
@@ -76,7 +78,7 @@ public sealed class TrayService : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        foreach (var menu in _plugins.ToArray()) _ = menu.DisposeAsync();
+        foreach (var (_, menu) in _plugins.ToArray()) _ = menu.DisposeAsync();
         _icon?.Dispose(); _icon = null;
     }
 }

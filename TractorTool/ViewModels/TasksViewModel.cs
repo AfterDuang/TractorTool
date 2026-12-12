@@ -31,20 +31,24 @@ public partial class TasksViewModel : ViewModelBase, IDisposable
     private void OnChanged(object? sender, EventArgs args)
     {
         if (Interlocked.Exchange(ref _refreshQueued, 1) != 0) return;
-        Dispatcher.UIThread.Post(() => { Interlocked.Exchange(ref _refreshQueued, 0); if (!_disposed) Refresh(); });
+        Dispatcher.UIThread.Post(() => { Interlocked.Exchange(ref _refreshQueued, 0); if (!_disposed) Refresh(refreshOwners: false); });
     }
-    public void Refresh()
+
+    // Explicit refresh also rebinds plugin names and routes after discovery.
+    public void Refresh() => Refresh(refreshOwners: true);
+
+    private void Refresh(bool refreshOwners)
     {
         var snapshots = _service?.Snapshot ?? [];
-        var ids = snapshots.Select(s => s.Id).ToHashSet();
-        foreach (var row in Items.Where(r => !ids.Contains(r.Snapshot.Id)).ToArray()) Items.Remove(row);
-        // Preserve row identity during progress so keyboard focus and selection do not jump.
-        foreach (var snapshot in snapshots.OrderBy(s => s.CreatedAt))
+        var rows = Items.ToDictionary(row => row.Snapshot.Id);
+        // Snapshots are newest first. Reuse existing rows and skip unchanged progress notifications.
+        for (var i = snapshots.Count - 1; i >= 0; i--)
         {
-            var row = Items.FirstOrDefault(r => r.Snapshot.Id == snapshot.Id);
-            if (row is null) Items.Insert(0, new TaskRow(snapshot, this));
-            else row.Update(snapshot);
+            var snapshot = snapshots[i];
+            if (!rows.Remove(snapshot.Id, out var row)) Items.Insert(0, new TaskRow(snapshot, this));
+            else if (refreshOwners || row.Snapshot != snapshot) row.Update(snapshot);
         }
+        foreach (var expired in rows.Values) Items.Remove(expired);
         var active = snapshots.Count(s => TaskRow.Active(s.State));
         var interrupted = snapshots.Count(s => s.State == BackgroundTaskState.Interrupted);
         Summary = active > 0 ? $"{active} 个任务进行中" : Items.Count == 0 ? "暂无任务" : $"{Items.Count} 条任务记录";
@@ -105,7 +109,9 @@ public sealed class TaskRow : ObservableObject
     }
     public void Update(BackgroundTaskSnapshot snapshot)
     {
+        var wasActive = IsActive;
         Snapshot = snapshot; OnPropertyChanged(string.Empty);
+        if (wasActive == IsActive) return;
         CancelCommand.NotifyCanExecuteChanged(); CancelBatchCommand.NotifyCanExecuteChanged();
     }
 }

@@ -13,7 +13,10 @@ using TractorTool.Views;
 using TractorTool.UI;
 namespace TractorTool.ViewModels;
 public sealed record SettingsPage(string Title, Func<Control> Factory, SettingsPage? Parent = null,
-    string Description = "", ToolIconKind Icon = ToolIconKind.Settings, IImage? ImageSource = null);
+    string Description = "", ToolIconKind Icon = ToolIconKind.Settings, IImage? ImageSource = null)
+{
+    internal int PluginOrder { get; init; } = -1;
+}
 public sealed record SettingsBreadcrumb(SettingsPage Page, bool IsFirst, bool IsCurrent);
 public sealed record ThemeChoice(string Id, string Name);
 public sealed record AccentChoice(string Value, string Name);
@@ -94,7 +97,11 @@ public partial class SettingsViewModel : ViewModelBase
         _selectedAccent = Accents.FirstOrDefault(a => a.Value.Equals(settings.Accent, StringComparison.OrdinalIgnoreCase)) ?? new(settings.Accent, settings.Accent);
         if (!Accents.Contains(_selectedAccent)) Accents = [.. Accents, _selectedAccent];
     }
-    public void AddPluginPage(SettingsPage page) { PluginSettings.Add(page); Categories.Add(page); }
+    public void AddPluginPage(SettingsPage page)
+    {
+        PluginSettings.Insert(PluginSettings.Count(p => p.PluginOrder <= page.PluginOrder), page);
+        Categories.Insert(Categories.Count(p => p.PluginOrder <= page.PluginOrder), page);
+    }
     [RelayCommand] private void Navigate(SettingsPage? page) { if (!_stopping && page is not null) SelectedPage = page; }
     private void OpenPackage(PackageCardViewModel card) => Navigate(new(card.Name,
         () => new PackageDetailsView { DataContext = card }, DependencyPages[0]));

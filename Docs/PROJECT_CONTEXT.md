@@ -4,13 +4,15 @@
 
 ## 1. 当前工作
 
-**当前为 E165 CI 检查夹具修正，基于已推送的 `main / 909c62c`，尚未提交。** E164 宿主三项修复已提交；本轮只处理 Windows junction 夹具的原生长路径和离屏启动退出检查的窗口复用。宿主生产代码、公开契约、插件声明及持久格式均不变。
+**当前在 `Dev` 开发宿主架构。** 基于 `main / 31cb8a2`，包含 [E166 外部依赖服务](PROJECT_HISTORY.md#evidence-package-service-roles)、[E167 插件管理、迁移与语言环境](PROJECT_HISTORY.md#evidence-host-service-roles) 和 [E168 加载、依赖与任务](PROJECT_HISTORY.md#evidence-startup-dependency-tasks)。三轮改动已一并纳入 `Dev`。插件 SDK、业务插件、数据布局和持久化格式保持不变。
 
-**验证与授权**：用户允许本轮隔离自动回归，同一发布验证脚本已通过，GPT‑6.2‑SOL/high 子代理静态复核无阻断；结果统一见[开发台账](DEVELOPMENT.md#current-status)，失败与复验过程见 [E165](PROJECT_HISTORY.md#evidence-ci-fixture-path-window)。未运行真实主窗口或修改应用数据。提交与推送待后续授权，远端修复结果尚未验证。
+独立测试插件、两组检查项目及其引用的宿主已构建。静态复核后补齐启动中退出、旧工具收据升级和多来源并发等用例。未运行检查程序或真实窗口。`31cb8a2` 的远端门禁结果只覆盖改动前的代码，后续验证见[开发台账](DEVELOPMENT.md#current-status)。
 
-产品版本仍为 **2.0.0**，已发布标签和附件不变；当前 Contracts API 1.11 / UI API 1.6、Avalonia 12.1.6。正式发布结果见 [E163](PROJECT_HISTORY.md#evidence-release-200-check-fix)，不覆盖 E164 修复；兼容边界见[插件规范](PLUGIN_DEVELOPMENT.md)。
+产品版本仍为 **2.0.0**，已发布标签和附件不变；当前 Contracts API 1.11 / UI API 1.6、Avalonia 12.1.6。正式发布结果见 [E163](PROJECT_HISTORY.md#evidence-release-200-check-fix)，后续开发独立验收。兼容边界见[插件规范](PLUGIN_DEVELOPMENT.md)。
 
-**接续重点**：先按授权提交修正并核对远端门禁；E164 真实系统退出等专项见[下一步](DEVELOPMENT.md#next)。系统回调限时等待不能抢占同步卡死；坏记录保留，恢复后重启再读，迁移仍严格拒绝。历史清理及其他专项待验项保留在[验收台账](DEVELOPMENT.md#acceptance)，跨插件版本共享环境不在本轮范围。
+插件异步等待期间可先打开已就绪工具，管理操作等完整加载后开放。工具和 DLL 只按当前声明下载，历史与待激活版本保留清理保护。任务摘要保存后才对列表可见。
+
+重试与清理要保留三个边界。程序或数据移出前先保存阶段。数据根切换后只按持久化清单清理旧根。新环境记录开始提交后，保留尚不能确定归属的文件供恢复。其余专项见[验收台账](DEVELOPMENT.md#acceptance)。
 
 ## 2. 接续时必须保留
 
@@ -25,13 +27,18 @@
 | 工作 | 入口 |
 | --- | --- |
 | 显式退出与系统会话 | [App.Shutdown](../TractorTool/App.Shutdown.cs)、[WindowsSessionShutdown](../TractorTool/Platform/WindowsSessionShutdown.cs)、[消息回归](../tests/TractorTool.IntegrationChecks/WindowsSessionShutdownChecks.cs) |
-| 数据迁移与默认初始化 | [AppPaths](../TractorTool.Core/Storage/AppPaths.cs)、[DataDirectories](../TractorTool.Core/Storage/DataDirectories.cs)、[DataRootMigration](../TractorTool.Core/Storage/DataRootMigration.cs)、[PluginManager](../TractorTool.Core/Plugins/PluginManager.cs)、[启动组装](../TractorTool/App.axaml.cs) |
+| 启动与数据目录 | [启动组装](../TractorTool/App.axaml.cs)、[AppPaths](../TractorTool.Core/Storage/AppPaths.cs)、[DataDirectories](../TractorTool.Core/Storage/DataDirectories.cs) |
+| 迁移与收尾 | [启动事务](../TractorTool.Core/Storage/DataRootMigration.cs)、[目标标记](../TractorTool.Core/Storage/MigrationTarget.cs)、[复制与摘要](../TractorTool.Core/Storage/MigrationFiles.cs)、[旧根清理](../TractorTool.Core/Storage/MigrationSourceCleanup.cs) |
 | 进程清理与回归 | [WindowsProcessSession](../TractorTool/Platform/WindowsProcessSession.cs)、[ProcessRunner](../TractorTool.Core/Processes/ProcessRunner.cs)、[ProcessChecks](../tests/TractorTool.Checks/ProcessChecks.cs) |
 | 独立打包 | [Build-Plugin](../scripts/Build-Plugin.ps1)、[Verify-PluginHost](../scripts/Verify-PluginHost.ps1)、[脚本边界](../scripts/README.md) |
 | AB 审片 | [源码入口](../Plugins/TractorTool.Plugins.MediaCompare/README.md)、[需求与验收](Plugins/MediaCompare.md)、[当前状态](DEVELOPMENT.md#media-compare) |
-| 发现、装载与结果记录 | [PluginHost](../TractorTool.Core/Plugins/PluginHost.cs)、[PluginLoadContext](../TractorTool.Core/Plugins/PluginLoadContext.cs)、[MainViewModel](../TractorTool/ViewModels/MainViewModel.cs)、[接入规范](PLUGIN_DEVELOPMENT.md) |
-| 归档依赖 | [PackageDownload](../TractorTool.Core/Packages/PackageDownload.cs)、[PackageArchive](../TractorTool.Core/Packages/PackageArchive.cs)、[PackageSources](../TractorTool.Core/Packages/PackageSources.cs)、[组合安装](../TractorTool.Core/Packages/PackageInstallation.cs) |
+| 发现、加载与发布 | [目录扫描](../TractorTool.Core/Plugins/PluginDiscovery.cs)、[文件准备](../TractorTool.Core/Plugins/PluginPreparation.cs)、[生命周期](../TractorTool.Core/Plugins/PluginHost.cs)、[启动协调](../TractorTool/Services/PluginStartup.cs)、[界面发布](../TractorTool/ViewModels/MainViewModel.cs) |
+| 兼容与引用 | [SDK 版本](../TractorTool.Core/Plugins/PluginManifest.cs)、[插件依赖引用](../TractorTool.Core/Plugins/PluginPackageReferences.cs)、[重启与复用检查](../tests/TractorTool.Checks/PackageChecks.References.cs) |
+| 日志与任务 | [写入与快照](../TractorTool.Core/Logging/AppLog.cs)、[任务状态](../TractorTool.Core/Tasks/BackgroundTaskService.cs)、[进度列表](../TractorTool/ViewModels/TasksViewModel.cs) |
+| 插件管理与回退 | [状态提交](../TractorTool.Core/Plugins/PluginManager.cs)、[程序目录](../TractorTool.Core/Plugins/PluginInstallation.cs)、[用户数据快照](../TractorTool.Core/Plugins/PluginRecoverySnapshots.cs)、[历史清理](../TractorTool.Core/Plugins/PluginHistoryCleanup.cs) |
+| 工具与原生归档 | [来源配置](../TractorTool.Core/Packages/DependencySourceCatalog.cs)、[声明与解析](../TractorTool.Core/Packages/PackageSources.cs)、[安装准备](../TractorTool.Core/Packages/PackageInstaller.cs)、[目录与恢复](../TractorTool.Core/Packages/PackageStorage.cs)、[安装收据](../TractorTool.Core/Packages/PackageReceipt.cs) |
 | 外部依赖扩展 | [公开包契约](../TractorTool.Contracts/Packages/IExternalPackageService.cs)、[包定义](../TractorTool.Core/Packages/PackageDefinitions.cs)、[包服务](../TractorTool.Core/Packages/ExternalPackageService.cs)、[清单投影](../scripts/Read-PluginManifest.ps1)；新增设计与目录见[架构 7.3](ARCHITECTURE.md#dependency-extension) |
 | Python 环境 | [声明与工具链](../TractorTool.Core/Packages/Python/PythonEnvironmentDefinitions.cs)、[安装](../TractorTool.Core/Packages/Python/PythonEnvironmentInstaller.cs)、[服务与占用](../TractorTool.Core/Packages/Python/PythonEnvironmentService.cs)、[迁移重建](../TractorTool.Core/Packages/Python/PythonEnvironmentMigration.cs)、[真实夹具](../tests/PythonEnvironmentProbePlugin/README.md) |
-| Node 与共享环境 | [Node 安装](../TractorTool.Core/Packages/Node/NodeEnvironmentInstaller.cs)、[输入策略](../TractorTool.Core/Packages/Node/NodeInputPolicy.cs)、[共享事务](../TractorTool.Core/Packages/Environments/ManagedEnvironmentService.cs)、[混合迁移](../TractorTool.Core/Storage/LanguageEnvironmentDataMigration.cs)、[真实 npm 夹具](../tests/NodeEnvironmentProbePlugin/README.md) |
+| Node 环境 | [Node 安装](../TractorTool.Core/Packages/Node/NodeEnvironmentInstaller.cs)、[输入策略](../TractorTool.Core/Packages/Node/NodeInputPolicy.cs)、[真实 npm 夹具](../tests/NodeEnvironmentProbePlugin/README.md) |
+| 共享环境事务 | [请求与租约](../TractorTool.Core/Packages/Environments/ManagedEnvironmentService.cs)、[安装发布](../TractorTool.Core/Packages/Environments/EnvironmentInstaller.cs)、[环境记录](../TractorTool.Core/Packages/Environments/EnvironmentStorage.cs)、[单个环境重建](../TractorTool.Core/Packages/Environments/ManagedEnvironmentMigration.cs)、[混合迁移](../TractorTool.Core/Storage/LanguageEnvironmentDataMigration.cs) |
 | 分发与维护 | [Build-Distribution](../scripts/Build-Distribution.ps1)、[自动检查入口](DEVELOPMENT.md#automated-checks) |

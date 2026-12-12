@@ -20,9 +20,8 @@ internal static class HostFailureChecks
         foreach (var accepted in new[] { false, true })
         check($"History cleanup {(accepted ? "queues" : "declines")} the exact confirmed versions including manually deleted history", () =>
         {
-            var (paths, manager, host, vm) = CreateHistoryCleanup(output);
+            var (paths, manager, vm) = CreateHistoryCleanup(output);
             using (manager)
-            try
             {
                 string? preview = null;
                 vm.ConfirmAsync = message => { preview = message; return Task.FromResult(accepted); };
@@ -46,12 +45,11 @@ internal static class HostFailureChecks
                 }
                 else Require(item.Pending is null, "Declining the preview must not queue a cleanup.");
             }
-            finally { pump(host.DisposeAsync().AsTask()); }
         });
 
         check("History cleanup confirmation arriving after shutdown never queues a change", () =>
         {
-            var (_, manager, host, vm) = CreateHistoryCleanup(output);
+            var (_, manager, vm) = CreateHistoryCleanup(output);
             using (manager)
             {
                 var prompted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -73,7 +71,6 @@ internal static class HostFailureChecks
                 {
                     answer.TrySetResult(false);
                     pump(Task.WhenAll(operation, shutdown));
-                    pump(host.DisposeAsync().AsTask());
                 }
             }
         });
@@ -126,8 +123,10 @@ internal static class HostFailureChecks
             // Inject only the write-probe diagnostic after a real scan; do not alter machine ACLs or load results.
             void ReportWriteWarning()
             {
-                if (host.DiscoveryCompleted)
-                    typeof(PluginHost).GetProperty(nameof(PluginHost.DirectoryError))!.SetValue(host, warning);
+                if (!host.DiscoveryCompleted || host.DirectoryError is not null) return;
+                var discovery = typeof(PluginHost).GetField("_discovery", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(host)!;
+                discovery.GetType().GetProperty(nameof(PluginHost.DirectoryError), BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .SetValue(discovery, warning);
             }
             log.Changed += ReportWriteWarning;
             var settings = new SettingsViewModel(paths, new(Path.Combine(paths.ConfigRoot, "settings.json")), new(), log, manager: manager);
@@ -406,7 +405,7 @@ internal static class HostFailureChecks
         });
     }
 
-    private static (AppPaths, PluginManager, PluginHost, PluginsViewModel) CreateHistoryCleanup(string output)
+    private static (AppPaths, PluginManager, PluginsViewModel) CreateHistoryCleanup(string output)
     {
         var root = Path.Combine(output, "history-cleanup-ui-" + Guid.NewGuid().ToString("N"));
         var paths = new AppPaths(Path.Combine(root, "app"), Path.Combine(root, "data"));
@@ -425,12 +424,11 @@ internal static class HostFailureChecks
         var compatibility = new HostCompatibility("windows", "win-x64", UiApi.Version, UiApi.AvaloniaVersion);
         var manager = new PluginManager(paths, compatibility);
         var log = new AppLog(paths.LogRoot);
-        var host = new PluginHost(paths, compatibility, log);
-        host.Records.Add(new(Path.Combine(paths.PluginRoot, item.Id, item.ActiveVersion),
-            new PluginManifest { Id = item.Id, Name = item.Name, Version = item.ActiveVersion }, PluginState.Loaded, "State fixture"));
-        var vm = new PluginsViewModel(paths, host, new RelayCommand(() => { }), manager, log);
-        vm.Update([], []);
-        return (paths, manager, host, vm);
+        var record = new PluginRecord(Path.Combine(paths.PluginRoot, item.Id, item.ActiveVersion),
+            new PluginManifest { Id = item.Id, Name = item.Name, Version = item.ActiveVersion }, PluginState.Loaded, "State fixture");
+        var vm = new PluginsViewModel(paths, new RelayCommand(() => { }), manager, log);
+        vm.Update([record], null, [], []);
+        return (paths, manager, vm);
     }
 
     private static (AppPaths, AppLog, PluginHost, MainViewModel) Create(string output, Action<HostSettings>? validate = null)

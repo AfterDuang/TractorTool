@@ -358,6 +358,63 @@ internal static class PluginManagementChecks
             Assert(manager.Snapshot.Count == 0 && !File.Exists(Path.Combine(paths.PluginRoot, ".management", "state.json")));
             Assert(!Directory.EnumerateFiles(Path.Combine(paths.PluginRoot, ".management", "staging"), "*", SearchOption.AllDirectories).Any());
         });
+        foreach (var kind in new[] { PluginChangeKind.Uninstall, PluginChangeKind.CleanHistory, PluginChangeKind.Rollback })
+            check($"Management {kind} persists a failed phase commit before retrying on restart", () =>
+        {
+            var paths = Paths();
+            const string id = "Checks.Management";
+            var settings = Path.Combine(paths.GetPluginDataDirectory(id), "settings.txt");
+            ManagedPlugin failed;
+            using (var manager = new PluginManager(paths, compatibility))
+            {
+                Install(manager, paths);
+                Directory.CreateDirectory(paths.GetPluginDataDirectory(id));
+                File.WriteAllText(settings, "old");
+                Activate(manager, paths, Manifest("2.0.0"));
+                File.WriteAllText(settings, "current");
+                var records = Records(manager, paths);
+                var conflict = kind == PluginChangeKind.CleanHistory
+                    ? manager.QueueHistoryCleanup(manager.GetHistoryCleanup(records), records)
+                    : manager.QueueChange(id, kind, records);
+                Assert(conflict is null);
+                var blockFirstCommit = true;
+                Subscribe(manager, "StateChanging", () =>
+                {
+                    if (!blockFirstCommit) return;
+                    blockFirstCommit = false;
+                    throw new IOException("phase commit blocked");
+                });
+
+                manager.ApplyPending();
+                failed = manager.Snapshot.Single();
+                Assert(failed.Pending is { DestructiveStarted: false } && failed.Error.Contains("phase commit blocked"));
+            }
+            var code = Path.Combine(paths.PluginRoot, id);
+            Assert(File.Exists(Path.Combine(code, "1.0.0", "Fixture.dll")) && File.Exists(Path.Combine(code, "2.0.0", "Fixture.dll")));
+            Assert(File.ReadAllText(settings) == "current");
+
+            using var reopened = new PluginManager(paths, compatibility);
+            var persisted = reopened.Snapshot.Single();
+            Assert(persisted.ActiveVersion == "2.0.0" && persisted.Recovery == failed.Recovery && persisted.Error == failed.Error);
+            Assert(persisted.Pending is { DestructiveStarted: false } pending && pending.Token == failed.Pending!.Token && pending.Kind == kind);
+            reopened.ApplyPending();
+            var completed = reopened.Snapshot.Single();
+            Assert(completed.Pending is null && completed.Error.Length == 0);
+            Assert(File.ReadAllText(settings) == (kind == PluginChangeKind.Rollback ? "old" : "current"));
+            Assert(kind switch
+            {
+                PluginChangeKind.Uninstall => completed.ActiveVersion is null && completed.Recovery == failed.Recovery,
+                PluginChangeKind.CleanHistory => completed is { ActiveVersion: "2.0.0", Recovery: null },
+                PluginChangeKind.Rollback => completed is { ActiveVersion: "1.0.0", Recovery: null },
+                _ => false
+            });
+            if (kind == PluginChangeKind.Uninstall) Assert(!Directory.Exists(code));
+            else
+            {
+                Assert(File.Exists(Path.Combine(code, "2.0.0", "Fixture.dll")));
+                Assert(Directory.Exists(Path.Combine(code, "1.0.0")) == (kind == PluginChangeKind.Rollback));
+            }
+        });
         check("Missing management primary never restores an older backup or enables disabled plugins", () =>
         {
             var paths = Paths(); ManagedPlugin disabled;
