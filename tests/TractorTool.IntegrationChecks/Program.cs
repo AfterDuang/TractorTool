@@ -19,6 +19,7 @@ using TractorTool.Core.Processes;
 using TractorTool.Core.Storage;
 using TractorTool.Services;
 using TractorTool.UI;
+using TractorTool.UI.Controls;
 using TractorTool.ViewModels;
 using TractorTool.Views;
 
@@ -98,11 +99,15 @@ Check("Home is the initial page before plugins finish loading", () =>
     Assert(vm.Home.IsLoading && !vm.Home.IsEmpty);
     Assert(vm.Plugins.IsLoading && !vm.Plugins.IsEmpty && !vm.Plugins.NoMatches);
 });
-Check("Routine navigation stays out of logs and the error badge updates on other pages", () =>
+Check("Routine navigation stays out of logs", () =>
 {
     var count = log.Snapshot().Entries.Count;
-    vm.ShowSettingsCommand.Execute(null); vm.ShowHomeCommand.Execute(null); Dispatcher.UIThread.RunJobs();
+    vm.ShowSettingsCommand.Execute(null);
+    vm.ShowHomeCommand.Execute(null); Dispatcher.UIThread.RunJobs();
     Assert(log.Snapshot().Entries.Count == count);
+});
+Check("The error badge updates on other pages", () =>
+{
     log.Write(AppLogLevel.Warning, "Fixture", "warning only"); Dispatcher.UIThread.RunJobs();
     Assert(!vm.FooterNavigation[0].HasErrors);
     log.Write(AppLogLevel.Error, "Fixture", "first error"); Dispatcher.UIThread.RunJobs();
@@ -166,6 +171,7 @@ Check("Home lists the real plugin independently of management search and reuses 
     var card = vm.Home.InstalledPlugins.Single();
     Assert(!vm.Home.IsLoading && !vm.Home.IsEmpty && !vm.Home.HasDirectoryError);
     Assert(card.Plugin.Name == host.Records.Single().Name && card.Plugin.CanOpen);
+    Assert(card.Plugin.IsLoaded && card.UnavailableReason is null);
     Assert(card.Plugin.ImageSource is Bitmap);
     Assert(ReferenceEquals(card.Plugin.ImageSource, vm.Navigation.Single(n => n.Key == "Test.Independent/home").ImageSource));
     Assert(ReferenceEquals(card.OpenCommand, vm.Navigation.Single(n => n.Key == "Test.Independent/home").OpenCommand));
@@ -174,10 +180,48 @@ Check("Home lists the real plugin independently of management search and reuses 
     Assert(!vm.Plugins.FilteredItems.Any() && vm.Home.InstalledPlugins.Count == 1);
     vm.Plugins.Search = "";
 });
+Check("A loaded plugin without a navigation page stays enabled and explains why it cannot open", () =>
+{
+    var catalog = new PluginsViewModel(paths, vm.ShowLogsCommand);
+    catalog.Update(host.Records, null, [], []);
+    var card = new HomePluginCard(catalog.Items.Single(), vm.ShowPluginsCommand);
+    Assert(card.Plugin.IsLoaded && !card.Plugin.CanOpen && card.UnavailableReason == "未提供工具页面");
+});
+Check("Home reflows the same tool button across narrow, wide and default windows", () =>
+{
+    var originalWidth = window.Width;
+    var page = vm.CurrentPage!;
+    var grid = page.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.UniformGrid>().Single();
+    var button = grid.GetVisualDescendants().OfType<Button>().Single();
+    var card = vm.Home.InstalledPlugins.Single();
+    Assert(ReferenceEquals(button.Command, card.OpenCommand) && ToolTip.GetTip(button) is string hint && hint.Contains(card.Plugin.Version));
+    void Resize(double width)
+    {
+        window.Width = width;
+        window.UpdateLayout();
+        // The headless platform posts the new client size after the first arrange.
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+    }
+    try
+    {
+        foreach (var (width, columns) in new[] { (720, 2), (1440, 4), (1120, 3) })
+        {
+            Resize(width);
+            if (grid.Columns != columns)
+                throw new InvalidOperationException($"Window {width}, grid {grid.Bounds.Width}: expected {columns} columns, got {grid.Columns}.");
+            var cellWidth = (grid.Bounds.Width - grid.ColumnSpacing * (columns - 1)) / columns;
+            Assert(cellWidth > 0 && Math.Abs(button.Bounds.Width - cellWidth) <= 1);
+            Assert(ReferenceEquals(button.DataContext, card) && page.GetVisualDescendants().Contains(button));
+        }
+    }
+    finally { Resize(originalWidth); }
+});
 Check("Real page and private dependency render", () =>
 {
     vm.Home.InstalledPlugins.Single().OpenCommand.Execute(null); window.UpdateLayout();
     Assert(vm.SelectedNavigation?.Key == "Test.Independent/home");
+    Assert(!window.FindControl<ToolIcon>("PageHeaderIcon")!.IsVisible);
     Assert(vm.CurrentPage!.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "私有依赖已加载"));
 });
 Check("Plugin settings write through registered page", () =>
@@ -189,7 +233,7 @@ Check("Plugin settings write through registered page", () =>
     var pluginGroup = settingsView.FindControl<Expander>("PluginSettingsGroup")!;
     var editor = settingsView.GetVisualDescendants().OfType<TextBox>().Single();
     Assert(softwareGroup.IsExpanded && pluginGroup.IsExpanded && pluginGroup.IsVisible);
-    var categoryIcon = pluginGroup.GetVisualDescendants().OfType<TractorTool.UI.Controls.ToolIcon>().Single();
+    var categoryIcon = pluginGroup.GetVisualDescendants().OfType<ToolIcon>().Single();
     Assert(categoryIcon.Kind == ToolIconKind.Settings && categoryIcon.ImageSource is Bitmap);
     Assert(ReferenceEquals(categoryIcon.ImageSource, vm.Navigation.Single(n => n.Key == "Test.Independent/home").ImageSource));
     softwareGroup.IsExpanded = pluginGroup.IsExpanded = false;
@@ -225,7 +269,7 @@ Check("Appearance animation preference reaches window, navigation and setting-ro
     window.UpdateLayout();
     var titleBar = window.FindControl<Border>("TitleBarDragRegion")!;
     var navigation = window.FindControl<FluentAvalonia.UI.Controls.FANavigationView>("NavigationView")!;
-    var row = vm.CurrentPage!.GetVisualDescendants().OfType<TractorTool.UI.Controls.SettingRow>().First();
+    var row = vm.CurrentPage!.GetVisualDescendants().OfType<SettingRow>().First();
     var surface = row.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("themeSurface"));
     bool HasBackgroundTransition(Avalonia.Animation.Animatable control) =>
         control.Transitions?.OfType<Avalonia.Animation.BrushTransition>().Any(t => t.Property?.Name == "Background") == true;
@@ -242,7 +286,17 @@ Check("Appearance animation preference reaches window, navigation and setting-ro
     Assert(HasBackgroundTransition(surface));
     Pump(vm.Settings.SaveCompletion);
 });
-Check("Home and three footer navigation entries remain reachable", () => { vm.ShowLogsCommand.Execute(null); Assert(vm.PageTitle.StartsWith("日志")); vm.ShowPluginsCommand.Execute(null); Assert(vm.PageTitle == "插件"); vm.ShowSettingsCommand.Execute(null); Assert(vm.PageTitle == "设置"); vm.ShowHomeCommand.Execute(null); Assert(vm.PageTitle == "主页" && vm.SelectedNavigation?.Key == "home"); });
+Check("Home and the three footer pages reuse their navigation icons in the header", () =>
+{
+    var icon = window.FindControl<ToolIcon>("PageHeaderIcon")!;
+    foreach (var item in vm.FooterNavigation.Append(vm.Navigation[0]))
+    {
+        item.OpenCommand.Execute(null);
+        Assert(ReferenceEquals(vm.SelectedNavigation, item) && vm.PageTitle == item.Title);
+        Assert(icon.IsEffectivelyVisible && icon.Kind == item.Icon && item.ImageSource is Bitmap &&
+            ReferenceEquals(icon.ImageSource, item.ImageSource));
+    }
+});
 Check("Page navigation and hide do not cancel resident service", () =>
 {
     vm.ShowLogsCommand.Execute(null); window.Hide();
@@ -344,6 +398,7 @@ void Fault(string name, PluginManifest manifest, PluginState expected, Action<st
                 Assert(caseVm.Navigation.Single().Key == "home" && caseVm.Settings.PluginSettings.Count == 0);
                 var card = caseVm.Home.InstalledPlugins.Single();
                 Assert(!card.Plugin.CanOpen && ReferenceEquals(card.OpenCommand, caseVm.ShowPluginsCommand));
+                Assert(!card.Plugin.IsLoaded && card.UnavailableReason == card.Plugin.State);
                 card.OpenCommand.Execute(null);
                 Assert(caseVm.PageTitle == "插件");
             }
@@ -351,7 +406,9 @@ void Fault(string name, PluginManifest manifest, PluginState expected, Action<st
             {
                 caseVm.Home.InstalledPlugins.Single().OpenCommand.Execute(null);
                 Assert(caseVm.CurrentPage?.DataContext is MessageViewModel message && message.Message.Contains("fixture page failed"));
-                caseVm.ShowSettingsCommand.Execute(null); Assert(caseVm.PageTitle == "设置");
+                Assert(!caseVm.ShowPageIcon);
+                caseVm.ShowSettingsCommand.Execute(null);
+                Assert(caseVm.PageTitle == "设置" && caseVm.ShowPageIcon);
             }
         }
         finally { Environment.SetEnvironmentVariable("TRACTORTOOL_TEST_ENTRY_MARKER", null); caseVm.Dispose(); Pump(caseHost.DisposeAsync().AsTask()); }

@@ -1,6 +1,6 @@
 # TractorTool 软件架构
 
-更新日期：2026-12-12。本文维护框架的模块职责、资源所有权、事务与失败边界；具体业务归插件，参数限制及 SDK 接入规则见[插件开发规范](PLUGIN_DEVELOPMENT.md)。目录导航见[项目首页](../README.md#设计与结构)，需求见[产品说明](TractorTool.md)，实现与验收状态只以[开发台账](DEVELOPMENT.md#current-status)为准。
+更新日期：2026-12-13。本文维护框架的模块职责、资源所有权、事务与失败边界；具体业务归插件，参数限制及 SDK 接入规则见[插件开发规范](PLUGIN_DEVELOPMENT.md)。目录导航见[项目首页](../README.md#设计与结构)，需求见[产品说明](TractorTool.md)，实现与验收状态只以[开发台账](DEVELOPMENT.md#current-status)为准。
 
 ## 1. 当前代码与目标结构
 
@@ -317,7 +317,8 @@ stdin 关闭为 EOF；stdout/stderr 并发排空并有界保留，超限返回�
 - **页面淡入合成**：PageHost 设置 `RenderOptions.RequiresFullOpacityHandling=true`，由 Avalonia/Skia 临时合成后统一应用子树透明度。该选项不提高最终混合目标精度，也未消除本次末段闪动；保留原过渡参数，不管理快照或页面缓存。该选项沿子树生效，半透明内容会增加合成开销。渲染依赖继续使用官方包，不维护自编译 Avalonia/Skia 后端或定制 NuGet；精度诊断及等待官方修复的状态见[开发台账](DEVELOPMENT.md#current-status)。
 - **设置导航**：SettingsPage.Parent 表达层级，面包屑与分类沿父链派生；软件/插件分组独立折叠，无插件设置时隐藏整组，窄窗改顶部分类选择。内层复用 PageHost，向当前子页转发离页取消；折叠不结束右侧页面，无第二套历史栈。
 - **设置保存**：UI 立即应用外观，单个后台保存任务串行写不可变快照，期间只保留最新选择；旧写入不回放旧主题。失败提供重试，退出封闭新变更并等待队列，最后失败最多再试一次，受公共退出期限约束。
-- **主页与列表**：复用已发现安装记录、页面注册和图标缓存，不重复扫描或提前建插件页面；普通入口取首个已注册页，无可用页转管理。加载完成更新数据但不强制切页；卡片原位更新，失败显式恢复状态，避免重建集合打断交互。
+- **主页布局**　[HomeView](../TractorTool/Views/HomeView.axaml) 将管理和设置入口放在列表摘要旁，卡片直接展示插件图片，缺图时使用备用符号。版本和完整说明放在提示中。缩放只改变列数，保留卡片、焦点和导航命令。
+- **插件入口**　启动时，[主页](../TractorTool/ViewModels/HomeViewModel.cs)逐个显示已就绪的工具。启动完成及管理操作结束后，[插件管理页](../TractorTool/ViewModels/PluginsViewModel.cs)将未筛选的完整列表同步到主页。搜索只影响管理页。主页复用安装记录、打开命令和图标，不重复扫描或提前创建页面。启用数量按加载结果统计，整卡打开首个普通页，无入口时显示原因并转插件管理。
 
 页面创建/清理遵循 Loaded/Unloaded 与 IPluginPageLifetime，后台任务归服务生命周期。SDK 保留公开方法的二进制兼容，旧 FAFrame 专属导航事件需迁移到 PageHost；版本矩阵和插件接入只维护在插件规范。
 
@@ -327,7 +328,7 @@ stdin 关闭为 EOF；stdout/stderr 并发排空并有界保留，超限返回�
 
 彩色图片用于身份识别，单色 ToolIcon 用于操作并随主题变色。可选 IconPath 仅指插件包内 PNG，[NavigationIconStore](../TractorTool/Services/NavigationIconStore.cs) 校验边界/体积/尺寸后解码，成功与失败都缓存；坏图回退符号，不阻止页面。网络、绝对路径和包外资源不接受。
 
-主页、导航与插件管理共用图片；ToolIcon/SettingRow 只呈现，不重复解码或释放。缓存直到窗口关闭后释放，隐藏或等待插件退出时不得提前释放。素材与许可见 [Artwork](../Artwork/README.md) / [第三方声明](../THIRD-PARTY-NOTICES.md)。
+[MainWindow](../TractorTool/Views/MainWindow.axaml) 在主页、日志、插件管理和设置的页头复用当前导航项的图片和备用符号。插件工具页和错误页不为图标留位。主页卡片、导航与插件管理共用插件图片，ToolIcon/SettingRow 只负责呈现。缓存直到窗口关闭后释放，隐藏或等待插件退出时不得提前释放。素材与许可见 [Artwork](../Artwork/README.md) / [第三方声明](../THIRD-PARTY-NOTICES.md)。
 
 <a id="ui-reference"></a>
 

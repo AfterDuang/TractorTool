@@ -16,15 +16,14 @@ using TractorTool.Views;
 
 namespace TractorTool.ViewModels;
 
-public partial class NavigationItem(string title, IRelayCommand openCommand, string key = "",
-    ToolIconKind icon = ToolIconKind.Tools, string description = "", IImage? imageSource = null) : ObservableObject
+public partial class NavigationItem(string title, IRelayCommand openCommand, string key,
+    ToolIconKind icon, IImage? imageSource) : ObservableObject
 {
     public string Title { get; } = title;
     public IRelayCommand OpenCommand { get; } = openCommand;
     public string Key { get; } = key;
     internal int PluginOrder { get; init; } = -1;
     public ToolIconKind Icon { get; } = icon;
-    public string Description { get; } = description;
     public IImage? ImageSource { get; } = imageSource;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasErrors)), NotifyPropertyChangedFor(nameof(ErrorDescription))]
     private long _unreadErrors;
@@ -55,12 +54,14 @@ public partial class MainViewModel : ViewModelBase, IDisposable
     public SettingsViewModel Settings { get; }
     public PluginsViewModel Plugins { get; }
     public LogsViewModel Logs { get; }
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasPageScroll))] private Control? _currentPage;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowPageIcon)), NotifyPropertyChangedFor(nameof(HasPageScroll))]
+    private Control? _currentPage;
+    public bool ShowPageIcon => CurrentPage is HomeView or LogsView or PluginsView or SettingsView;
     // Only built-in pages with a page-level ScrollViewer opt into the shell's edge layout.
     public bool HasPageScroll => CurrentPage is HomeView or SettingsView or PluginsView or MessageView;
-    [ObservableProperty] private string _pageTitle = "主页";
+    [ObservableProperty] private string _pageTitle = "";
     [ObservableProperty] private bool _showPageHeader = true;
-    [ObservableProperty] private string _pageDescription = "你的桌面工具箱，从这里开始。";
+    [ObservableProperty] private string _pageDescription = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasNotice))] private string _notice = "";
     public bool HasNotice => Notice.Length != 0;
     [ObservableProperty] private NavigationItem? _selectedNavigation;
@@ -81,17 +82,17 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         Logs = new LogsViewModel(paths, log, new(tasks, OpenTaskPlugin,
             id => _plugins.Records.FirstOrDefault(r => r.Manifest?.Id == id)?.Name ?? id,
             id => FindTaskPluginPage(id) is not null));
-        Plugins = new PluginsViewModel(paths, ShowLogsCommand, manager, log);
         Home = new HomeViewModel(ShowPluginsCommand, new RelayCommand(() =>
         {
             ShowSettings();
             if (CurrentPage is SettingsView) Settings.SelectedPage = Settings.AppearancePage;
         }));
-        Navigation.Add(new("主页", ShowHomeCommand, "home", ToolIconKind.Home, imageSource: _icons.GetHostIcon(ToolIconKind.Home)));
+        Plugins = new PluginsViewModel(paths, ShowLogsCommand, manager, log) { CatalogUpdated = Home.Update };
+        Navigation.Add(new("主页", ShowHomeCommand, "home", ToolIconKind.Home, _icons.GetHostIcon(ToolIconKind.Home)));
         FooterNavigation = [
-            new("日志", ShowLogsCommand, "logs", ToolIconKind.Logs, imageSource: _icons.GetHostIcon(ToolIconKind.Logs)),
-            new("插件", ShowPluginsCommand, "plugins", ToolIconKind.Tools, imageSource: _icons.GetHostIcon(ToolIconKind.Tools)),
-            new("设置", ShowSettingsCommand, "settings", ToolIconKind.Settings, imageSource: _icons.GetHostIcon(ToolIconKind.Settings))];
+            new("日志", ShowLogsCommand, "logs", ToolIconKind.Logs, _icons.GetHostIcon(ToolIconKind.Logs)),
+            new("插件", ShowPluginsCommand, "plugins", ToolIconKind.Tools, _icons.GetHostIcon(ToolIconKind.Tools)),
+            new("设置", ShowSettingsCommand, "settings", ToolIconKind.Settings, _icons.GetHostIcon(ToolIconKind.Settings))];
         _log.Changed += OnLogChanged;
         FooterNavigation[0].UnreadErrors = _log.Snapshot().UnreadErrors;
         ShowHome();
@@ -120,7 +121,8 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         finally
         {
             Home.IsLoading = false;
-            Plugins.IsLoading = false;
+            // Update normally completes the catalog, but startup may fail or stop before reaching it.
+            if (Plugins.IsLoading) Plugins.IsLoading = false;
         }
     }
 
@@ -131,7 +133,6 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         Plugins.ManagementAvailable = _startup.ManagementAvailable;
         Plugins.Update(_plugins.Records, _plugins.DirectoryError, _registered, Navigation);
         if (status is not null) Plugins.OperationStatus = status;
-        Home.Update(Plugins.Items, Plugins.Summary, Plugins.DirectoryError);
         Logs.Tasks.Refresh();
     }
 
@@ -153,7 +154,7 @@ public partial class MainViewModel : ViewModelBase, IDisposable
                 continue;
             }
             var item = new NavigationItem(page.Title, new RelayCommand(() => OpenPluginPage(page)),
-                page.PluginId + "/" + page.Id, page.Options.Icon, page.Options.Description, image) { PluginOrder = ready.Order };
+                page.PluginId + "/" + page.Id, page.Options.Icon, image) { PluginOrder = ready.Order };
             Navigation.Insert(navigationIndex++, item);
             firstPage ??= item;
         }
@@ -234,7 +235,7 @@ public partial class MainViewModel : ViewModelBase, IDisposable
     [RelayCommand] private void ShowHome()
     {
         if (_detached || _navigating || _pageKey == "home") return;
-        NavigateHostPage("home", "主页", "你的桌面工具箱，从这里开始。", () => new HomeView { DataContext = Home }, ShowHomeCommand);
+        NavigateHostPage("home", "主页", "欢迎使用 TractorTool，选择一个工具开始。", () => new HomeView { DataContext = Home }, ShowHomeCommand);
     }
     [RelayCommand] private void ShowPlugins()
     {

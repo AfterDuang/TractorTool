@@ -98,6 +98,50 @@ internal static class PluginManagementUiChecks
         }
         check("Shutdown waits for an in-flight activation and leaves a committed version for the next startup",
             () => pump(ShutdownDuringActivationAsync()));
+        async Task HomeCatalogAsync()
+        {
+            var paths = Paths();
+            var manifest = Manifest();
+            new JsonFileStore<PluginManagementState>(Path.Combine(paths.PluginRoot, ".management", "state.json")).Save(new()
+            {
+                Plugins = [new() { Id = manifest.Id, Name = manifest.Name }],
+                RetainedRemovals = [new(manifest.Id, Guid.NewGuid().ToString("N"))]
+            });
+            using var manager = new PluginManager(paths, compatibility);
+            var log = new AppLog(paths.LogRoot);
+            await using var host = new PluginHost(paths, compatibility, log);
+            var settings = new SettingsViewModel(paths, new(Path.Combine(paths.ConfigRoot, "settings.json")), new(), log);
+            using var vm = new MainViewModel(paths, host, log, settings, () => Task.CompletedTask, manager);
+            await vm.InitializeAsync();
+            var home = vm.Home;
+            var plugins = vm.Plugins;
+            var row = plugins.Items.Single();
+            plugins.ConfirmAsync = _ => Task.FromResult(true);
+            plugins.Search = "no match";
+            Assert(plugins.NoMatches && home.InstalledPlugins.Single().UnavailableReason == "已卸载");
+            var notifications = 0;
+            plugins.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(plugins.NoMatches)) notifications++; };
+            List<bool> emptyStates = [];
+            home.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(home.IsEmpty)) emptyStates.Add(home.IsEmpty); };
+
+            var archive = Archive(paths);
+            await plugins.InstallArchiveAsync(archive);
+            var pending = home.InstalledPlugins.Single();
+            Assert(ReferenceEquals(pending.Plugin, row) && pending.UnavailableReason == "待安装" &&
+                pending.Hint.Contains(manifest.Version) && ReferenceEquals(pending.OpenCommand, vm.ShowPluginsCommand));
+            Assert(plugins.NoMatches && notifications == 1);
+            await ((IAsyncRelayCommand)row.CancelChangeCommand!).ExecuteAsync(null);
+            Assert(home.InstalledPlugins.Single().UnavailableReason == "已卸载");
+            await ((IAsyncRelayCommand)row.CleanRetainedFilesCommand!).ExecuteAsync(null);
+            Assert(home.IsEmpty && home.Summary.Length == 0 && !plugins.NoMatches);
+
+            await plugins.InstallArchiveAsync(archive);
+            Assert(!home.IsEmpty && home.Summary == "1 个 · 0 个已启用" && plugins.NoMatches);
+            await ((IAsyncRelayCommand)plugins.Items.Single().CancelChangeCommand!).ExecuteAsync(null);
+            Assert(home.IsEmpty && plugins.IsEmpty && emptyStates.SequenceEqual([true, false, true]));
+        }
+        check("Home tracks unfiltered installs, cancellation and retained file cleanup without restarting",
+            () => pump(HomeCatalogAsync()));
         check("Picker and dropped archive both require confirmation and share ZIP validation", () =>
         {
             var paths = Paths(); using var manager = new PluginManager(paths, compatibility);

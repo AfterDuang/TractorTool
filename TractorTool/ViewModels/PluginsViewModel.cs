@@ -29,6 +29,7 @@ public partial class PluginsViewModel(AppPaths paths, IRelayCommand showLogsComm
     public IRelayCommand ShowLogsCommand { get; } = showLogsCommand;
     public ObservableCollection<PluginCard> Items { get; } = [];
     public ObservableCollection<PluginCard> FilteredItems { get; } = [];
+    internal Action<IReadOnlyList<PluginCard>, string?>? CatalogUpdated { get; init; }
     public bool NoMatches => !IsLoading && !HasDirectoryError && HasItems && !string.IsNullOrWhiteSpace(Search) && !FilteredItems.Any();
     public bool HasItems => Items.Count != 0;
     public bool IsEmpty => !IsLoading && !HasDirectoryError && !HasItems;
@@ -60,7 +61,11 @@ public partial class PluginsViewModel(AppPaths paths, IRelayCommand showLogsComm
         return new PluginCardState(record.Name, record.Manifest?.Version ?? "未知版本",
             record.Manifest?.Description ?? "无法读取插件信息。", state, record.Detail,
             record.State is not (PluginState.Loaded or PluginState.Disabled),
-            item?.Icon ?? ToolIconKind.Tools, item?.OpenCommand) { ImageSource = item?.ImageSource };
+            item?.Icon ?? ToolIconKind.Tools, item?.OpenCommand)
+        {
+            IsLoaded = record.State == PluginState.Loaded,
+            ImageSource = item?.ImageSource
+        };
     }
 
     public void Update(IReadOnlyList<PluginRecord> records, string? directoryError, IReadOnlyList<RegisteredPage> pages,
@@ -105,11 +110,11 @@ public partial class PluginsViewModel(AppPaths paths, IRelayCommand showLogsComm
         }
         Synchronize(Items, updated);
         UpdateFilter();
-        Summary = $"{Items.Count} 个本地插件 · {_records.Count(p => p.State == PluginState.Loaded)} 个已启用";
+        Summary = $"{Items.Count} 个本地插件 · {Items.Count(p => p.IsLoaded)} 个已启用";
         if (!string.IsNullOrEmpty(manager?.StateNotificationError)) OperationStatus = manager.StateNotificationError;
         OnPropertyChanged(nameof(HasItems));
         OnPropertyChanged(nameof(IsEmpty));
-        OnPropertyChanged(nameof(NoMatches));
+        CatalogUpdated?.Invoke(Items, DirectoryError);
     }
 
     private void UpdateFilter()

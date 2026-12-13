@@ -204,7 +204,8 @@ TractorTool/
 | 关注点 | 主要入口 |
 | --- | --- |
 | 插件发现与装载 | [目录扫描](TractorTool.Core/Plugins/PluginDiscovery.cs)、[SDK 兼容](TractorTool.Core/Plugins/PluginManifest.cs)、[加载准备](TractorTool.Core/Plugins/PluginPreparation.cs)、[程序集隔离](TractorTool.Core/Plugins/PluginLoadContext.cs) |
-| 初始化与界面发布 | [插件生命周期](TractorTool.Core/Plugins/PluginHost.cs)、[启动协调](TractorTool/Services/PluginStartup.cs)、[导航与卡片](TractorTool/ViewModels/MainViewModel.cs)、[托盘注册](TractorTool/Services/TrayService.cs) |
+| 初始化与界面发布 | [插件生命周期](TractorTool.Core/Plugins/PluginHost.cs)、[启动协调](TractorTool/Services/PluginStartup.cs)、[页面导航](TractorTool/ViewModels/MainViewModel.cs)、[托盘注册](TractorTool/Services/TrayService.cs) |
+| 宿主页头与主页 | [页头与导航图标](TractorTool/Views/MainWindow.axaml)、[工具卡片与自适应布局](TractorTool/Views/HomeView.axaml)、[插件列表刷新与搜索](TractorTool/ViewModels/PluginsViewModel.cs)、[主页摘要与打开操作](TractorTool/ViewModels/HomeViewModel.cs) |
 | 插件版本与依赖 | [活动与历史引用](TractorTool.Core/Plugins/PluginPackageReferences.cs)、[下载声明解析](TractorTool.Core/Packages/PackageSources.cs)、[安装确认与清理](TractorTool.Core/Packages/PackageManagement.cs) |
 | 安装、更新与回退 | [管理状态](TractorTool.Core/Plugins/PluginManager.cs)、[程序目录](TractorTool.Core/Plugins/PluginInstallation.cs)、[数据快照](TractorTool.Core/Plugins/PluginRecoverySnapshots.cs)、[历史清理请求](TractorTool.Core/Plugins/PluginHistoryCleanup.cs) |
 | 依赖来源与安装 | [申请与租约](TractorTool.Core/Packages/ExternalPackageService.cs)、[引用与确认](TractorTool.Core/Packages/PackageManagement.cs)、[来源配置](TractorTool.Core/Packages/DependencySourceCatalog.cs)、[声明解析](TractorTool.Core/Packages/PackageSources.cs)、[制品准备](TractorTool.Core/Packages/PackageInstaller.cs)、[安装与恢复](TractorTool.Core/Packages/PackageStorage.cs)、[收据校验](TractorTool.Core/Packages/PackageReceipt.cs) |

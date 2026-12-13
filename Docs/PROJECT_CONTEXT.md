@@ -1,12 +1,14 @@
 # TractorTool 开发上下文
 
-更新日期：2026-12-12。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
+更新日期：2026-12-13。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
 
 ## 1. 当前工作
 
-**当前在 `Dev` 开发宿主架构。** 基于 `main / 31cb8a2`，包含 [E166 外部依赖服务](PROJECT_HISTORY.md#evidence-package-service-roles)、[E167 插件管理、迁移与语言环境](PROJECT_HISTORY.md#evidence-host-service-roles) 和 [E168 加载、依赖与任务](PROJECT_HISTORY.md#evidence-startup-dependency-tasks)。三轮改动已一并纳入 `Dev`。插件 SDK、业务插件、数据布局和持久化格式保持不变。
+**待用户验收**　[E170 宿主页头与主页](PROJECT_HISTORY.md#evidence-home-layout) 已统一四个宿主页面的页头与侧栏图标。主页卡片随插件管理操作更新，独立于管理页搜索。宿主与检查工程已编译，E169 的回归结果不覆盖本次调整。
 
-独立测试插件、两组检查项目及其引用的宿主已构建。静态复核后补齐启动中退出、旧工具收据升级和多来源并发等用例。未运行检查程序或真实窗口。`31cb8a2` 的远端门禁结果只覆盖改动前的代码，后续验证见[开发台账](DEVELOPMENT.md#current-status)。
+**E169 回归基线为 `Dev / bf65ce0`。** 基于 `main / 31cb8a2`，包含 [E166 外部依赖服务](PROJECT_HISTORY.md#evidence-package-service-roles)、[E167 插件管理、迁移与语言环境](PROJECT_HISTORY.md#evidence-host-service-roles) 和 [E168 加载、依赖与任务](PROJECT_HISTORY.md#evidence-startup-dependency-tasks)。插件 SDK、业务插件、数据布局和持久化格式保持不变。
+
+[E169 本地隔离回归](PROJECT_HISTORY.md#evidence-host-refactor-regression) 已通过，Core 459/459，发布宿主离屏集成 120/120，分发规则通过，235 个宿主文件哈希不变。用户反馈本机测试未发现问题。本轮未核验远端 CI，真实场景的覆盖范围见[开发台账](DEVELOPMENT.md#current-status)。
 
 产品版本仍为 **2.0.0**，已发布标签和附件不变；当前 Contracts API 1.11 / UI API 1.6、Avalonia 12.1.6。正式发布结果见 [E163](PROJECT_HISTORY.md#evidence-release-200-check-fix)，后续开发独立验收。兼容边界见[插件规范](PLUGIN_DEVELOPMENT.md)。
 

@@ -6,7 +6,12 @@ namespace TractorTool.ViewModels;
 
 public sealed record HomePluginCard(PluginCard Plugin, IRelayCommand OpenCommand)
 {
-    public string ActionText => Plugin.CanOpen ? "打开工具" : "查看插件";
+    // Synchronize compares records. Snapshot derived text so changes on a reused PluginCard reach the view.
+    public string? UnavailableReason { get; } = Plugin.CanOpen ? null : Plugin.IsLoaded ? "未提供工具页面" : Plugin.State;
+    public string Hint { get; } = Plugin.Name
+        + (string.IsNullOrEmpty(Plugin.Version) ? "" : $" · {Plugin.Version}")
+        + (string.IsNullOrEmpty(Plugin.Description) ? "" : $"\n{Plugin.Description}");
+    public string AccessibleName => Plugin.CanOpen ? $"打开{Plugin.Name}" : $"{Plugin.Name}，{UnavailableReason}，查看插件";
 }
 
 public partial class HomeViewModel(IRelayCommand showPluginsCommand, IRelayCommand showSettingsCommand) : ViewModelBase
@@ -24,19 +29,28 @@ public partial class HomeViewModel(IRelayCommand showPluginsCommand, IRelayComma
     public bool HasDirectoryError => !string.IsNullOrWhiteSpace(DirectoryError);
     public bool IsEmpty => !IsLoading && !HasDirectoryError && InstalledPlugins.Count == 0;
 
+    private HomePluginCard CreateCard(PluginCard plugin) => new(plugin, plugin.OpenCommand ?? ShowPluginsCommand);
+
     internal void PublishReady(PluginCard plugin, string summary)
     {
         var index = InstalledPlugins.Count(card => card.Plugin.PluginOrder < plugin.PluginOrder);
-        InstalledPlugins.Insert(index, new(plugin, plugin.OpenCommand ?? ShowPluginsCommand));
+        InstalledPlugins.Insert(index, CreateCard(plugin));
         Summary = summary;
     }
 
-    public void Update(IEnumerable<PluginCard> plugins, string summary, string? directoryError)
+    internal void Update(IReadOnlyList<PluginCard> plugins, string? directoryError)
     {
-        Synchronize(InstalledPlugins, plugins.Select(plugin =>
-            new HomePluginCard(plugin, plugin.OpenCommand ?? ShowPluginsCommand)).ToArray());
-        Summary = summary;
         DirectoryError = directoryError;
-        IsLoading = false;
+        var wasEmpty = IsEmpty;
+        Synchronize(InstalledPlugins, plugins.Select(CreateCard).ToArray());
+        var count = plugins.Count;
+        var loaded = plugins.Count(plugin => plugin.IsLoaded);
+        Summary = count switch
+        {
+            0 => "",
+            _ when loaded == count => $"{count} 个 · 全部已启用",
+            _ => $"{count} 个 · {loaded} 个已启用"
+        };
+        if (wasEmpty != IsEmpty) OnPropertyChanged(nameof(IsEmpty));
     }
 }

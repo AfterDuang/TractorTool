@@ -14,6 +14,8 @@
 
 | 阶段 | 记录 |
 | --- | --- |
+| 宿主界面 | [E170 · 统一页头图标与主页卡片重排（2026-12-13）](#evidence-home-layout) |
+| 宿主隔离回归 | [E169 · Dev 宿主重构后的本地回归与用户反馈（2026-12-12）](#evidence-host-refactor-regression) |
 | 宿主加载与并发 | [E168 · 插件就绪、依赖来源与任务发布（2026-12-12）](#evidence-startup-dependency-tasks) |
 | 宿主架构 | [E167 · 插件管理、数据迁移和语言环境的职责拆分（2026-12-12）](#evidence-host-service-roles) |
 | 宿主架构 | [E166 · 外部依赖服务的职责拆分（2026-12-12）](#evidence-package-service-roles) |
@@ -206,6 +208,39 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 证据目录为 `artifacts/e119-video-icon`。首次构建因 Tee-Object 的相对日志路径随脚本 Push-Location 改变而未完成打包；改用绝对日志路径、另一个新输出目录后，Build-Plugin.ps1 引用 E117 发布 SDK 独立构建成功，build.log 记录 0 警告/0 错误。交付 `package/TractorTool.VideoExport-0.5.7.zip`；static-checks.json 核对 ZIP 11 文件、根清单、资源/许可、SHA256 和无共享 DLL 副本，380 个 SDK 原文件哈希未变。ZIP SHA256 为 `0C2BD634BF8DCF8F8AE6CFDA3A29C1174707C4A3501BE187B424C02B81B53036`。
 
 已查看 icon-preview.png 的浅深背景 24/32 像素素材，轮廓可辨且无裁切；未运行应用、检查程序、媒体处理或 UI 自动化，未安装更新/改用户数据/重建整包。真实导航与设置图标仍由用户确认；保留剪贴板插件和 IDE 并行修改。
+
+<a id="evidence-home-layout"></a>
+
+## E170 统一页头图标与主页卡片重排（2026-12-13）
+
+基于 `Dev / bf65ce0`，欢迎信息移至宿主页头，已安装插件按可用宽度分两至四列。保留整卡打开、空安装引导、目录错误和渐进加载。已加载但没有普通页面的插件仍计入启用数量，卡片引导查看插件。
+
+用户首版截图显示八个插件分两行排列。第二版参考 Apple [品牌](https://developer.apple.com/design/human-interface-guidelines/branding)与[布局](https://developer.apple.com/design/human-interface-guidelines/layout)指南，弱化管理入口和卡片边框。彩色图标直接展示，备用符号使用中性底色。悬停或键盘聚焦时显示箭头，标题位置保持不变。
+
+按用户后续反馈，主页标题左侧由应用图标改用侧栏的房子。日志、插件管理和设置共用同一处页头布局，均从选中的导航项取得图标。窗口标题栏保留应用图标。
+
+主页改为在插件目录每次完整刷新后同步。管理页复用同一行时，主页仍会更新状态和版本提示。删除导航项未使用的描述副本，保留插件页头说明，整理加载状态收尾并去掉重复的搜索结果通知。
+
+新增[管理页联动用例](../tests/TractorTool.IntegrationChecks/PluginManagementUiChecks.cs)，在搜索无匹配时检查待安装、取消、清理残留记录及空状态切换。实际残留目录删除由 [Core 用例](../tests/TractorTool.Checks/PluginManagementChecks.cs)单独覆盖。
+
+使用 `dotnet build` 分别构建 `TractorTool/TractorTool.csproj` 与 `tests/TractorTool.IntegrationChecks/TractorTool.IntegrationChecks.csproj`，参数为 `-c Debug --no-restore -m:1 -nr:false -p:UseSharedCompilation=false --nologo`。检查工程首次编译的引用比较警告已修正，最终构建均为 0 警告、0 错误。
+
+检查用例核对四个宿主页头与导航项共用图片、取消切页时保留图标、进入插件工具页或错误页后隐藏图标，以及插件无工具页面时的提示。缩放用例等离屏窗口回报尺寸后检查列数、单卡实际宽度、版本提示和按钮复用。未运行检查程序或启动应用，当前版本仍需实机验收。
+
+<a id="evidence-host-refactor-regression"></a>
+
+## E169 Dev 宿主重构后的本地回归与用户反馈（2026-12-12）
+
+验证对象为 `Dev / bf65ce0`（E166–E168）。开始和结束时源码一致，使用 Windows x64、.NET SDK 10.0.401 和 Release 配置。用户另行反馈本机测试未发现问题，未逐项说明场景。
+
+| 本地命令 | 结果 |
+| --- | --- |
+| [./scripts/Verify-PluginHost.ps1](../scripts/Verify-PluginHost.ps1) | Core 459/459，发布宿主离屏集成 120/120，均无跳过。独立构建并安装测试插件后，235 份宿主文件的路径和 SHA256 均未变化。全流程约 92 秒。 |
+| [./tests/DistributionPluginsChecks.ps1](../tests/DistributionPluginsChecks.ps1) | 临时工程与 ZIP 静态检查通过，覆盖插件发现、API 版本、依赖声明与打包规则。 |
+
+新增场景包括逆序就绪、启动中退出、界面通知异常、不同 GitHub 来源并发解析、历史清理后旧工具收据复用以及取消日志异常下的任务收尾。证据在 `artifacts/plugin-host-20261212-221454-c39de9/`，包括 `core-checks.txt`、`integration-checks.txt`、`distribution-checks.txt`、`host-hashes-before.json`、`host-hashes-after.json` 和 `hash-result.txt`。
+
+本轮未启动真实主窗口，未运行正式业务插件专项或制作安装包，未核验远端 CI。后续验收见[开发台账](DEVELOPMENT.md#acceptance)。
 
 <a id="evidence-startup-dependency-tasks"></a>
 

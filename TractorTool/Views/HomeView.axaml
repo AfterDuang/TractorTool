@@ -1,74 +1,104 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:TractorTool.ViewModels" xmlns:ui="using:TractorTool.UI.Controls"
              x:Class="TractorTool.Views.HomeView" x:DataType="vm:HomeViewModel">
+  <UserControl.Styles>
+    <!-- Each column needs 260 DIP plus the gap to the next card. -->
+    <Style Selector="UniformGrid">
+      <Setter Property="Columns" Value="2" />
+    </Style>
+    <ContainerQuery Name="HomeContent" Query="min-width:804">
+      <Style Selector="UniformGrid"><Setter Property="Columns" Value="3" /></Style>
+    </ContainerQuery>
+    <ContainerQuery Name="HomeContent" Query="min-width:1076">
+      <Style Selector="UniformGrid"><Setter Property="Columns" Value="4" /></Style>
+    </ContainerQuery>
+    <Style Selector="Button.quiet">
+      <Setter Property="Foreground" Value="{DynamicResource AppSecondaryTextBrush}" />
+    </Style>
+    <Style Selector="Button.toolCard ui|ToolIcon:not(.fallback)">
+      <Setter Property="FontSize" Value="40" />
+    </Style>
+    <Style Selector="ui|ToolIcon.fallback">
+      <Setter Property="Background" Value="{DynamicResource AppControlBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppSecondaryTextBrush}" />
+      <Setter Property="CornerRadius" Value="10" />
+    </Style>
+    <Style Selector="Button.toolCard:not(:pointerover):not(:focus-visible) TextBlock.openCue">
+      <Setter Property="Opacity" Value="0" />
+    </Style>
+  </UserControl.Styles>
+
   <ScrollViewer Classes="pageScroll">
-    <StackPanel Classes="pageBody" Spacing="28">
-      <Border Classes="card" Padding="28">
-        <Grid ColumnDefinitions="Auto,*">
-          <Image Source="/Assets/tractortool.png" Width="64" Height="64" Stretch="Uniform"
-                 Margin="0,0,24,0" VerticalAlignment="Top" />
-          <StackPanel Grid.Column="1" Spacing="12">
-            <TextBlock Text="欢迎使用 TractorTool" FontSize="24" FontWeight="SemiBold" />
-            <TextBlock Text="把常用工具放在一起，让日常操作更简单。选择下方插件即可开始。" Classes="muted" />
-            <WrapPanel Margin="0,8,0,0">
-              <Button Content="管理插件" Command="{Binding ShowPluginsCommand}" Classes="accent" Margin="0,0,12,8" />
-              <Button Content="外观设置" Command="{Binding ShowSettingsCommand}" Margin="0,0,0,8" />
-            </WrapPanel>
-          </StackPanel>
-        </Grid>
+    <StackPanel Classes="pageBody" Spacing="16" Container.Name="HomeContent" Container.Sizing="Width">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+        <WrapPanel ItemSpacing="12" LineSpacing="4" VerticalAlignment="Center">
+          <TextBlock Text="已安装插件" FontSize="18" FontWeight="SemiBold" />
+          <TextBlock Text="{Binding Summary}" Classes="caption" VerticalAlignment="Center" />
+        </WrapPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+          <Button Classes="quiet" Command="{Binding ShowPluginsCommand}" IsVisible="{Binding !IsEmpty}" AutomationProperties.Name="管理插件">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <ui:ToolIcon Kind="Tools" FontSize="16" />
+              <TextBlock Text="管理插件" />
+            </StackPanel>
+          </Button>
+          <Button Classes="quiet" Command="{Binding ShowSettingsCommand}" AutomationProperties.Name="外观设置">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <ui:ToolIcon Kind="Palette" FontSize="16" />
+              <TextBlock Text="外观设置" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </Grid>
+
+      <ProgressBar IsVisible="{Binding IsLoading}" IsIndeterminate="{Binding IsLoading}"
+                   Height="3" AutomationProperties.Name="正在加载本地插件" />
+      <Border Classes="card" IsVisible="{Binding HasDirectoryError}">
+        <StackPanel Spacing="12">
+          <TextBlock Text="插件目录需要处理" Classes="sectionTitle" />
+          <TextBlock Text="{Binding DirectoryError}" Classes="muted" />
+          <Button Content="查看插件状态" Command="{Binding ShowPluginsCommand}" HorizontalAlignment="Left" />
+        </StackPanel>
+      </Border>
+      <Border Classes="card" IsVisible="{Binding IsEmpty}" Padding="28,36">
+        <StackPanel Spacing="16" MaxWidth="420" HorizontalAlignment="Center">
+          <Border Classes="iconTile" HorizontalAlignment="Center"><ui:ToolIcon Kind="Tools" /></Border>
+          <TextBlock Text="从第一个插件开始" FontSize="20" FontWeight="SemiBold" TextAlignment="Center" />
+          <TextBlock Text="安装的插件会显示在这里，也可以从左侧随时打开。" Classes="muted" TextAlignment="Center" />
+          <Button Content="前往插件页" Command="{Binding ShowPluginsCommand}" Classes="accent" HorizontalAlignment="Center" />
+        </StackPanel>
       </Border>
 
-      <StackPanel Spacing="16">
-        <StackPanel Spacing="6">
-          <TextBlock Text="已安装插件" FontSize="20" FontWeight="SemiBold" />
-          <TextBlock Text="{Binding Summary}" Classes="caption" />
-        </StackPanel>
-        <ProgressBar IsVisible="{Binding IsLoading}" IsIndeterminate="{Binding IsLoading}"
-                     Height="3" AutomationProperties.Name="正在加载本地插件" />
-        <Border Classes="card" IsVisible="{Binding HasDirectoryError}">
-          <StackPanel Spacing="12">
-            <TextBlock Text="插件目录需要处理" Classes="sectionTitle" />
-            <TextBlock Text="{Binding DirectoryError}" Classes="muted" />
-            <Button Content="查看插件状态" Command="{Binding ShowPluginsCommand}" HorizontalAlignment="Left" />
-          </StackPanel>
-        </Border>
-        <Border Classes="card" IsVisible="{Binding IsEmpty}" Padding="28,36">
-          <StackPanel Spacing="16" MaxWidth="420" HorizontalAlignment="Center">
-            <Border Classes="iconTile" HorizontalAlignment="Center"><ui:ToolIcon Kind="Tools" /></Border>
-            <TextBlock Text="从第一个插件开始" FontSize="20" FontWeight="SemiBold" TextAlignment="Center" />
-            <TextBlock Text="安装的插件会显示在这里，也可以从左侧随时打开。前往插件页查看添加方式。"
-                       Classes="muted" TextAlignment="Center" />
-            <Button Content="前往插件页" Command="{Binding ShowPluginsCommand}" HorizontalAlignment="Center" />
-          </StackPanel>
-        </Border>
-        <ItemsControl ItemsSource="{Binding InstalledPlugins}">
-          <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:HomePluginCard">
-              <Button Classes="toolCard" Command="{Binding OpenCommand}" Width="220" Height="264" Margin="0,0,12,12"
-                      AutomationProperties.Name="{Binding Plugin.Name}" ToolTip.Tip="{Binding Plugin.Description}">
-                <Grid RowDefinitions="Auto,Auto,*,Auto">
-                  <Border Classes="iconTile" Width="56" Height="56" HorizontalAlignment="Left">
-                    <ui:ToolIcon Kind="{Binding Plugin.Icon}" ImageSource="{Binding Plugin.ImageSource}" FontSize="44" />
-                  </Border>
-                  <TextBlock Grid.Row="1" Text="{Binding Plugin.Name}" Classes="sectionTitle" MaxLines="2"
-                             TextTrimming="CharacterEllipsis" Margin="0,14,0,8" />
-                  <TextBlock Grid.Row="2" Text="{Binding Plugin.Description}" Classes="caption" MaxLines="2"
-                             TextTrimming="CharacterEllipsis" />
-                  <StackPanel Grid.Row="3" Spacing="6" Margin="0,12,0,0">
-                    <TextBlock Text="{Binding Plugin.Version, StringFormat='版本 {0}'}" Classes="caption"
-                               MaxLines="1" TextTrimming="CharacterEllipsis" />
-                    <Grid ColumnDefinitions="*,Auto">
-                      <TextBlock Text="{Binding Plugin.State}" Classes="caption" />
-                      <TextBlock Grid.Column="1" Text="{Binding ActionText}" FontSize="12" FontWeight="SemiBold" />
-                    </Grid>
-                  </StackPanel>
+      <ItemsControl ItemsSource="{Binding InstalledPlugins}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate><UniformGrid ColumnSpacing="12" RowSpacing="12" /></ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:HomePluginCard">
+            <Button Classes="toolCard" Command="{Binding OpenCommand}" HorizontalAlignment="Stretch" Padding="18" MinHeight="132"
+                    CornerRadius="12" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                    AutomationProperties.Name="{Binding AccessibleName}" AutomationProperties.HelpText="{Binding Hint}"
+                    ToolTip.Tip="{Binding Hint}">
+              <Grid RowDefinitions="Auto,*,Auto">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                  <ui:ToolIcon Kind="{Binding Plugin.Icon}" ImageSource="{Binding Plugin.ImageSource}" Width="40" Height="40"
+                               Classes.fallback="{Binding Plugin.ImageSource, Converter={x:Static ObjectConverters.IsNull}}" />
+                  <TextBlock Grid.Column="1" Text="{Binding Plugin.Name}" Classes="sectionTitle" VerticalAlignment="Center"
+                             MaxLines="2" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="2" Text="›" FontSize="22" Classes="muted openCue" VerticalAlignment="Center"
+                             AutomationProperties.AccessibilityView="Raw" />
                 </Grid>
-              </Button>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-      </StackPanel>
+                <TextBlock Grid.Row="1" Text="{Binding Plugin.Description}" Classes="muted" FontSize="13"
+                           Margin="0,12,0,0" LineHeight="20" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,12,0,0" IsVisible="{Binding !Plugin.CanOpen}">
+                  <TextBlock Text="{Binding UnavailableReason}" Classes="caption" />
+                  <TextBlock Grid.Column="1" Text="查看插件" FontSize="12" FontWeight="SemiBold" />
+                </Grid>
+              </Grid>
+            </Button>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
     </StackPanel>
   </ScrollViewer>
 </UserControl>

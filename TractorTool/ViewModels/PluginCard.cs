@@ -8,6 +8,7 @@ namespace TractorTool.ViewModels;
 internal sealed record PluginCardState(string Name, string Version, string Description, string State, string Detail,
     bool HasIssue, ToolIconKind Icon, IRelayCommand? OpenCommand)
 {
+    public bool IsLoaded { get; init; }
     public IImage? ImageSource { get; init; }
     public string PendingText { get; init; } = "";
     public IAsyncRelayCommand? ToggleCommand { get; init; }
@@ -38,6 +39,7 @@ public sealed class PluginCard : ObservableObject
     public string Description => _state.Description;
     public string State => _state.State;
     public string Detail => _state.Detail;
+    public bool IsLoaded => _state.IsLoaded;
     public bool HasIssue => _state.HasIssue;
     public ToolIconKind Icon => _state.Icon;
     public IImage? ImageSource => _state.ImageSource;

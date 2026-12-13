@@ -317,7 +317,7 @@ internal static class NavigationChecks
                 var selected = vm.SelectedNavigation;
                 allow = false;
                 vm.ShowSettingsCommand.Execute(null);
-                Require(ReferenceEquals(vm.CurrentPage, current) && vm.PageTitle == "主页");
+                Require(ReferenceEquals(vm.CurrentPage, current) && vm.PageTitle == "主页" && vm.ShowPageIcon);
                 Require(ReferenceEquals(vm.SelectedNavigation, selected) && lifetime.LeaveCount == 0);
                 allow = true;
                 vm.ShowSettingsCommand.Execute(null);
@@ -325,7 +325,7 @@ internal static class NavigationChecks
                 vm.Detach();
                 var before = calls;
                 vm.ShowPluginsCommand.Execute(null);
-                Require(vm.CurrentPage is null && calls == before);
+                Require(vm.CurrentPage is null && !vm.ShowPageIcon && calls == before);
             }
             finally { vm.Dispose(); host.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
         });
