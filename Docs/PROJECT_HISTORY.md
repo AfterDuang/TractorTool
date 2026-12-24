@@ -14,6 +14,7 @@
 
 | 阶段 | 记录 |
 | --- | --- |
+| 正式发布 | [E186 · 2.0.2 版本准备（2026-12-25）](#evidence-release-202) |
 | PS图层导入AE | [E185 · AE 原生图层混合模式（2026-12-25）](#evidence-ps-to-ae-blends) |
 | PS图层导入AE | [E184 · 穿透子组与滤色分层（2026-12-25）](#evidence-ps-to-ae-pass-through) |
 | PS图层导入AE | [E183 · 原生调整层和像素蒙版（2026-12-24）](#evidence-ps-to-ae-adjustments) |
@@ -223,6 +224,12 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 证据目录为 `artifacts/e119-video-icon`。首次构建因 Tee-Object 的相对日志路径随脚本 Push-Location 改变而未完成打包；改用绝对日志路径、另一个新输出目录后，Build-Plugin.ps1 引用 E117 发布 SDK 独立构建成功，build.log 记录 0 警告/0 错误。交付 `package/TractorTool.VideoExport-0.5.7.zip`；static-checks.json 核对 ZIP 11 文件、根清单、资源/许可、SHA256 和无共享 DLL 副本，380 个 SDK 原文件哈希未变。ZIP SHA256 为 `0C2BD634BF8DCF8F8AE6CFDA3A29C1174707C4A3501BE187B424C02B81B53036`。
 
 已查看 icon-preview.png 的浅深背景 24/32 像素素材，轮廓可辨且无裁切；未运行应用、检查程序、媒体处理或 UI 自动化，未安装更新/改用户数据/重建整包。真实导航与设置图标仍由用户确认；保留剪贴板插件和 IDE 并行修改。
+
+<a id="evidence-release-202"></a>
+
+## E186 2.0.2 版本准备（2026-12-25）
+
+`main / eb31394` 已合入 PS图层导入AE 0.1.13。相较 `v2.0.1`，功能改动集中在该插件，范围及实机验收边界见 E181–E185。[Dev 工作流](https://github.com/AfterDuang/TractorTool/actions/runs/51628953168) 已在 `5559ed6` 通过检查和打包。宿主版本升至 2.0.2 后，由 `v2.0.2` 标签工作流独立校验源码提交和发布附件。
 
 <a id="evidence-ps-to-ae-blends"></a>
 

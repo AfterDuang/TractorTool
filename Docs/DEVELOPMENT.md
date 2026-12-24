@@ -8,7 +8,7 @@
 
 ## 1. 当前状态
 
-**宿主版本 2.0.1**　标签为 `v2.0.1`。包含宿主服务重构、主页和页头调整、新增的 PS图层导入AE 插件及 YamlDotNet 许可映射修复。各插件独立定版。打标签前的检查见 [E180](PROJECT_HISTORY.md#evidence-release-201)，正式附件以 [GitHub Releases](https://github.com/AfterDuang/TractorTool/releases) 为准。
+**宿主版本 2.0.2**　标签为 `v2.0.2`。随包的 [PS图层导入AE](Plugins/PsToAe.md) 从 0.1.8 更新至 0.1.13，支持按图层尺寸导出、批量复用文档副本，以及在 AE 中重建原生调整层、蒙版和混合模式。其他插件版本不变。发布准备见 [E186](PROJECT_HISTORY.md#evidence-release-202)，正式附件以 [GitHub Releases](https://github.com/AfterDuang/TractorTool/releases) 为准。
 
 **当前开发在 `Dev`。** 宿主重构基于 `main / 31cb8a2`，包含 [E164 宿主修复](PROJECT_HISTORY.md#evidence-host-shutdown-validation-isolation) 和 [E165 检查夹具修正](PROJECT_HISTORY.md#evidence-ci-fixture-path-window)。[E166 外部依赖服务](PROJECT_HISTORY.md#evidence-package-service-roles)、[E167 插件管理、数据迁移和语言环境](PROJECT_HISTORY.md#evidence-host-service-roles) 和 [E168 加载、依赖与任务](PROJECT_HISTORY.md#evidence-startup-dependency-tasks) 已一并提交至 `Dev / bf65ce0`。该轮保持产品版本、插件 SDK、业务插件清单及磁盘格式不变。具体分工见[源码入口](../README.md#阅读与修改入口)。
 
@@ -133,6 +133,10 @@ SDK 版本由根 global.json 与 CI 共用。ZIP 只解压到新目录，不覆�
 <a id="local-artifacts"></a>
 
 ### 本地产物与正式发布
+
+#### 2.0.1 发布
+
+[2.0.1 正式 Release](https://github.com/AfterDuang/TractorTool/releases/tag/v2.0.1) 包含 Windows x64 自包含 ZIP、用户级安装器、六个独立插件 ZIP、两份清单和校验和，共 11 个附件。[标签工作流](https://github.com/AfterDuang/TractorTool/actions/runs/51598157044) 的检查、打包和发布均通过，版本准备见 [E180](PROJECT_HISTORY.md#evidence-release-201)。
 
 #### 2.0.0 发布
 
