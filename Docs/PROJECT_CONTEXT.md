@@ -1,10 +1,10 @@
 # TractorTool 开发上下文
 
-更新日期：2026-12-24。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
+更新日期：2026-12-25。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
 
 ## 1. 当前工作
 
-**PS图层导入AE**　[0.1.9 开发包](DEVELOPMENT.md#development-artifacts) 默认按原画布大小导出。取消勾选后逐张裁剪 PNG 并在 AE 中还原位置，预合成保留原尺寸。用户反馈 0.1.9 测试未发现问题，A34 仍需逐项核对负坐标、奇数尺寸、组内图层和越界渐变。AE 根级与 AEP 同级复用 `TractorTool`，不要移动旧版素材。
+**PS图层导入AE**　0.1.10 批量复用副本已提交至 `Dev / 7f03e12`。[0.1.13 开发包](DEVELOPMENT.md#development-artifacts) 支持 [14 类原生调整层](Plugins/PsToAe.md#原生调整层)和 [图层混合模式](Plugins/PsToAe.md#图层混合模式)。除“正常”外的 26 种混合模式已在 AE 中回读，低填充颜色加深有色差。穿透组外层显示正常，需进入预合成核对内部模式。真实组仅核对了只读计划。A34 重点复核真实工程的调色与蒙版、渐变共存、撤销和重开，另测大型 PSB 性能与取消清理。AE 根级与 AEP 同级复用 `TractorTool`，不要移动旧版素材。
 
 **待用户验收**　[E170 宿主页头与主页](PROJECT_HISTORY.md#evidence-home-layout) 已统一四个宿主页面的页头与侧栏图标。主页卡片随插件管理操作更新，独立于管理页搜索。宿主与检查工程已编译，E169 的回归结果不覆盖本次调整。
 

@@ -181,8 +181,9 @@ function mapStyles(info, active, warnings) {
             light.putProperty(id("property"), id("globalAngle"));
             light.putEnumerated(id("document"), id("ordinal"), id("targetEnum"));
             styles.globalAngle = number(executeActionGet(light), "globalAngle");
+            // 斜面的局部高度不是文档全局光的高度。
             if (styles.bevelEmboss && styles.bevelEmboss.useGlobalAngle)
-                styles.globalAltitude = styles.bevelEmboss.localLightingAltitude;
+                warn("斜面和浮雕使用全局光，请在 AE 中核对光照高度");
         } catch (_) {
             warn("未能读取 PS 全局光，请在 AE 中核对光照角度");
         }

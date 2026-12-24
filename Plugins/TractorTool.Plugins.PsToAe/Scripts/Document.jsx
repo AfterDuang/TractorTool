@@ -29,12 +29,21 @@ function describe(layerId, property) {
     return executeActionGet(ref);
 }
 
+// Photoshop 的蒙版直方图只对应当前活动层。只在确认整幅画布全白时省去蒙版素材。
+function whiteMask(doc) {
+    var s = stringIDToTypeID, channel = new ActionReference();
+    channel.putProperty(s("property"), s("histogram"));
+    channel.putEnumerated(s("channel"), s("channel"), s("mask"));
+    return executeActionGet(channel).getList(s("histogram")).getInteger(255) == doc.width * doc.height;
+}
+
 function checkDocument(expected) {
     var now = documentSnapshot();
     if (expected.documentId != now.documentId || expected.documentName != now.documentName ||
         expected.historyId != now.historyId || expected.width != now.width || expected.height != now.height ||
         expected.selectedIds.join(",") != now.selectedIds.join(","))
         throw Error("Photoshop 文档或所选图层已更改，请重新读取后再导入。");
+    return true;
 }
 
 function setLayerEffects(layer, effects) {

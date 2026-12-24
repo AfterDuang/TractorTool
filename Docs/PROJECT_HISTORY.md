@@ -14,6 +14,10 @@
 
 | 阶段 | 记录 |
 | --- | --- |
+| PS图层导入AE | [E185 · AE 原生图层混合模式（2026-12-25）](#evidence-ps-to-ae-blends) |
+| PS图层导入AE | [E184 · 穿透子组与滤色分层（2026-12-25）](#evidence-ps-to-ae-pass-through) |
+| PS图层导入AE | [E183 · 原生调整层和像素蒙版（2026-12-24）](#evidence-ps-to-ae-adjustments) |
+| PS图层导入AE | [E182 · 批量导出复用分层副本（2026-12-24）](#evidence-ps-to-ae-batch) |
 | PS图层导入AE | [E181 · 原画布与按图层裁剪（2026-12-24）](#evidence-ps-to-ae-layer-size) |
 | 正式发布 | [E180 · 2.0.1 版本准备与许可映射修复（2026-12-24）](#evidence-release-201) |
 | PS图层导入AE | [E179 · 多选导出时隔离副本选区（2026-12-24）](#evidence-ps-to-ae-multiselect) |
@@ -219,6 +223,51 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 证据目录为 `artifacts/e119-video-icon`。首次构建因 Tee-Object 的相对日志路径随脚本 Push-Location 改变而未完成打包；改用绝对日志路径、另一个新输出目录后，Build-Plugin.ps1 引用 E117 发布 SDK 独立构建成功，build.log 记录 0 警告/0 错误。交付 `package/TractorTool.VideoExport-0.5.7.zip`；static-checks.json 核对 ZIP 11 文件、根清单、资源/许可、SHA256 和无共享 DLL 副本，380 个 SDK 原文件哈希未变。ZIP SHA256 为 `0C2BD634BF8DCF8F8AE6CFDA3A29C1174707C4A3501BE187B424C02B81B53036`。
 
 已查看 icon-preview.png 的浅深背景 24/32 像素素材，轮廓可辨且无裁切；未运行应用、检查程序、媒体处理或 UI 自动化，未安装更新/改用户数据/重建整包。真实导航与设置图标仍由用户确认；保留剪贴板插件和 IDE 并行修改。
+
+<a id="evidence-ps-to-ae-blends"></a>
+
+## E185 PS图层导入AE 原生图层混合模式（2026-12-25）
+
+0.1.13 把混合模式读取从组内遍历移到统一选层入口。单选、多选、组自身、调整层和可分离的剪贴层均传递模式。PS 导出副本重置需要在 AE 中重建的混合和透明度，AE 在样式写入后设置并回读模式。穿透组与显式滤色组分别处理。复核同时修正禁用蒙版识别、低填充提示、零填充回退、全局光高度误用、仅调整层的空底图提示及无 PNG 时的成功回执。逐层名称留在插件进度，宿主上报导出阶段和百分比。
+
+本轮证据在 `artifacts/ps-to-ae-0.1.13/`。PS 用新建的 64 × 48、8 位 RGB 样本生成 `*/plan.json`、参考图与导出文件。AE 夹具使用发布 DLL 的传输模型和嵌入脚本，替换目标读取和焦点操作，仅在新建临时合成中导入。首次剪贴基底测试出现 BridgeTalk 超时，只读确认无测试合成残留后复测。最初用表达式连续读取 26 条色带得到重复值，与参考 PNG 不符，弃用该组采样。最终 `testfinal.ps1` 逐组导出 AE 帧，直接比较两端 PNG 像素。
+
+- `*-final.json` 的 13 组均无 AE 导入错误，项目项数量均为 15 进、15 出，活动项 ID 一致，未发现临时 PSD 引用。未导出用户原稿或保存工程，未验收宿主 UI、样式菜单、撤销和重开。
+- `final-diff.txt` 中单选、多选、组自身滤色、嵌套组、关闭组内分层、滤色反相与曲线调整、剪贴上层、特殊剪贴基底、穿透组、低填充滤色共 11 组逐像素相同。
+- `a-modes` 在同一底色上以 100% 不透明度逐一核对除“正常”外的 26 种图层混合模式，枚举全部匹配。`mode-diff.txt` 中 23 种颜色一致，色相、颜色、明度每通道最多相差 1。溶解未测半透明随机分布。
+- `b-burn` 颜色加深、填充 45%、不透明度约 52%，PS 为 RGB(77,63,129)，AE 为 RGB(75,83,116)。无可编辑样式时填充随 PNG 输出，已在预览和导入提示核对。仅含调整层的组与含样式的混合层另查了 PS 计划。
+
+沿用 [E182](#evidence-ps-to-ae-batch) 的发布 SDK。Debug 构建与 `scripts/Build-Plugin.ps1` 打包均为 0 警告、0 错误。`release/TractorTool.PsToAe-0.1.13.zip` 的 SHA256 为 `7EF26B4401DB221502CD9C87B425B94A5D3A62098CD90B5EDE46F07202D13098`。ZIP 11 项与发布输出一致，12 个 JSX 语法检查通过并与嵌入脚本一致，484 个 SDK 文件哈希未变。
+
+<a id="evidence-ps-to-ae-pass-through"></a>
+
+## E184 PS图层导入AE 穿透子组与滤色分层（2026-12-25）
+
+用户反馈 0.1.11 的预合成中只剩一张同名图片。已安装 DLL 与 E183 最终包一致。只读核对原组，旧计划因穿透子组和滤色层合并为一张 PNG。0.1.12 在组内独立导出可映射混合层的像素，交由 AE 设置混合模式和不透明度。对需要穿透且能拆分的子预合成启用折叠变换。复核后补充隔离穿透组最下方的剪贴链。原组的新计划保留 17 个直接子项，穿透子组含 4 个调整层，滤色约 52%。仍有一条复杂剪贴链局部合成。未导出用户原稿或保存用户工程。
+
+使用已运行的 PS、AE 和 64 × 48 隔离样本。PS 参考图与导出计划在 `artifacts/ps-to-ae-0.1.11/p12-*`。因当前 AE 活动项不是合成，夹具将目标和焦点操作限定为临时合成，调用发布 DLL 的模型和嵌入脚本。首次清理后项目项数量恢复，但活动项一致性检查失败，夹具补充还原项目选择并按 ID 比较。最终 `artifacts/ps-to-ae-0.1.12/p12-*-ae.json` 四组记录均为 15 项进、15 项出，活动项检查通过，无临时 PSD 引用。每组左右各采样一点，PS 和 AE 的灰度值一致。穿透组加半幅滤色为 141、191，普通组为 114、64，半透明穿透组保留 PS 合成为 133、153，穿透组底部剪贴链为 128、191。其他混合模式仅核对 AE 枚举，未验证全部画面或宿主 UI。
+
+沿用 [E182](#evidence-ps-to-ae-batch) 的发布 SDK。0.1.12 的 `debug.log` 与 `release-final.log` 均为 0 警告、0 错误。`release/TractorTool.PsToAe-0.1.12.zip` 的 SHA256 为 `540C673921DE17EF194A0317437B24BF516E4B320EB26E5416A3BF3CB9098CC3`。ZIP 11 项与发布输出匹配，12 个 JSX 与嵌入脚本一致，484 个 SDK 文件哈希未变。
+
+<a id="evidence-ps-to-ae-adjustments"></a>
+
+## E183 PS图层导入AE 原生调整层和像素蒙版（2026-12-24）
+
+先在 Dev 提交 0.1.10 批量导出优化 `7f03e12`。0.1.11 按[原生调整层清单](Plugins/PsToAe.md#原生调整层)接入 14 类调整。简单参数直接写入原生效果，复杂参数与渐变样式复用同一份临时 PSD。单独传递复杂调整参数时只建 8 × 8 文档。局部蒙版用 PNG 的 Alpha 限制作用范围。
+
+本轮证据在 `artifacts/ps-to-ae-0.1.11/`。使用已打开的 Photoshop 24.7.0 和 After Effects 23.5x52，以新建 64 × 48 文档和临时合成验证。脚本在连续复制效果时曾遇到 AE 按选中层位置插入，改为先清空目标选择并核对层序。夹具连续发送时有一次 BridgeTalk 超时，检查现场后间隔重跑。首次创建实色素材时 AE 会新增空目录，改为仅在本次新建且移出素材后为空时移除。
+
+- `a-group/ae.json` 记录 14 种效果及图层顺序。AE 像素采样中，灰度 128 经曲线变为 210，再叠加半幅反相后两侧为 45 和 210。`a-masked` 的 50% 密度曲线蒙版两侧为 210 和 169，羽化未确认。`a-clipped` 的剪贴区为 191，区外背景保持 128。另查多选预合成和普通组。`c-unsupported/plan.json` 中普通混合的渐变映射被跳过并提示，底图照常导出。
+- 用 `verify-plugin.ps1` 和 `check-existing.ps1` 调用最终发布 DLL，输出目录重定向至隔离样本。`final-group.log` 对应 `TT0111_4f425f725`，14 个调整层保留显隐，只生成底图与局部蒙版两张 PNG。`final-single.log` 对应 `TT0111_486da7e52`，单选色相/饱和度默认关闭，零 PNG，预设空实色目录保留。清理后 PS 恢复原活动文档，AE 恢复原合成和 61 个项目项，未新增临时 PSD 残留。未保存用户工程，未运行宿主 UI。
+- 沿用 [E182](#evidence-ps-to-ae-batch) 的发布 SDK 和插件打包脚本。首次还原报 NU1900，联网强制刷新还原后重建。`debug-final.log` 与 `final-final.log` 均为 0 警告、0 错误。最终包 `final/TractorTool.PsToAe-0.1.11.zip` 的 SHA256 为 `7837B768986678B63F871F4CF76F6076102C801BA421AF1FD2096B5A6D20AA6F`。ZIP 11 项逐一匹配，12 个嵌入 JSX 与源码一致，484 个 SDK 文件哈希未变。
+
+<a id="evidence-ps-to-ae-batch"></a>
+
+## E182 PS图层导入AE 批量导出复用分层副本（2026-12-24）
+
+0.1.10 将分层原稿复制从每张一次改为每批一次。多图在副本中建立[完整文档快照](https://helpx.adobe.com/in/photoshop/desktop/get-started/set-up-toolbars-panels/create-work-snapshots.html)，从第二张起恢复后再隔离图层，避免依赖用户的[显隐历史选项](https://helpx.adobe.com/photoshop/desktop/get-started/set-up-toolbars-panels/history-panel-overview.html)。裁剪模式仍逐张建立合并可见像素的副本。沿用逐张 COM 调用和取消边界，首张成功后由调用方按文档 ID 释放副本。复核后补充切换文档时的焦点恢复。调整图层处理不变。
+
+沿用 [E173](#evidence-ps-to-ae-styles) 的构建命令，SDK 使用 `artifacts/local-publish-20261224-214206-1b0e1c/distribution/layout/TractorTool-2.0.0-win-x64`。首次独立打包读取漏洞信息受限，出现 NU1900。联网重建后，`artifacts/ps-to-ae-0.1.10` 下 `debug-verified.log` 和 `release-verified.log` 均为 0 警告、0 错误。使用 `release/TractorTool.PsToAe-0.1.10.zip`，SHA256 为 `1A83E0477926EABE43E58EC08FF55E288B48AF0727C5AE07282CF3617E3B9F8E`。ZIP 11 项与发布输出逐项相符，11 个 JSX 内容与 DLL 嵌入资源一致，484 个 SDK 文件哈希未变。未启动宿主、检查程序或 Adobe，未测实际提速。
 
 <a id="evidence-ps-to-ae-layer-size"></a>
 

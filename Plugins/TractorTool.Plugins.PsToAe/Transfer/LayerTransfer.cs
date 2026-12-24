@@ -5,20 +5,21 @@ namespace TractorTool.Plugins.PsToAe.Transfer;
 
 internal sealed record SourceDocument(int DocumentId, string DocumentName, int Width, int Height, int HistoryId, int[] SelectedIds);
 
-internal sealed record SourceLayer(string Name, bool Visible, double Opacity, bool Clipped,
-    JsonElement? Styles, SourceLayer[]? Children, int? FileIndex);
+internal sealed record SourceLayer(string Name, bool Visible, double Opacity, bool Clipped, string? BlendMode, bool Collapse,
+    JsonElement? Styles, JsonElement? Adjustment, SourceLayer[]? Children, int? FileIndex);
 
-// Route 只由 PS 生成和解释。AE 通过 FileIndex 引用实际落盘的 PNG。
-internal sealed record PngExport(string Name, JsonElement Route);
+// 文件索引与 PS 导出计划一一对应。全白蒙版不落盘，保留空槽以免后续图层错位。
+internal sealed record PngExport(string Name, JsonElement Route, bool Mask);
 internal sealed record PngBounds(int Left, int Top, int Width, int Height);
+internal sealed record ExportedPng(PngBounds? Bounds, int? CopyId);
 internal sealed record PngAsset(string Path, PngBounds Bounds);
 
 internal sealed record Selection(SourceDocument Document, SourceLayer[] Items, PngExport[] Files,
-    string[] Notes, JsonElement[] Gradients, string[] Warnings);
+    string[] Notes, JsonElement[] Effects, string[] Warnings);
 
 internal sealed record Composition(string ProjectPath, int CompId, string Name, int Width, int Height, string Application);
 
-internal sealed record ImportResult(int Count, string? Error, string[] Warnings);
+internal sealed record ImportResult(int Count, int Skipped, string? Error, string[] Warnings);
 
 internal sealed record LayerTransfer(Selection Source, Composition Target, bool FullCanvas)
 {
@@ -38,76 +39,97 @@ internal sealed record LayerTransfer(Selection Source, Composition Target, bool 
     public Task<(string Summary, string[] Warnings)> ImportAsync(Action<BackgroundTaskProgress, string?> report, CancellationToken token) =>
         AdobeSession.RunAsync(session =>
         {
-            var gradientPath = Source.Gradients.Length == 0 ? null
+            var effectPath = Source.Effects.Length == 0 ? null
                 : Path.Combine(Path.GetTempPath(), $"TractorTool-PsToAe-{Guid.NewGuid():N}.psd");
-            var (files, gradientError) = ExportFiles(session, gradientPath, update => report(update, null), token);
-            var sentGradient = gradientError.Length == 0 ? gradientPath : null;
+            var (files, effectError) = ExportFiles(session, effectPath, update => report(update, null), token);
+            var sentEffect = effectError.Length == 0 ? effectPath : null;
 
             // 从发送起，超时或取消都不能证明 AE 没有引用素材。
-            report(new(90, "正在写入 AE 合成，请勿切换工程…"), OutputDirectory);
+            var pngCount = files.Count(file => file != null);
+            report(new(90, "正在写入 AE 合成，请勿切换工程…"), pngCount > 0 ? OutputDirectory : "");
             ImportResult result;
-            try { result = session.ImportLayers(Target, Source, files, FolderName, sentGradient, gradientError); }
-            catch (Exception ex) when (gradientPath != null)
+            try { result = session.ImportLayers(Target, Source, files, FolderName, sentEffect, effectError); }
+            catch (Exception ex) when (effectPath != null)
             {
-                if (sentGradient != null)
-                    throw new InvalidOperationException($"{ex.Message} 未确认 AE 已解除引用，已保留临时文件 {gradientPath}");
-                if (!TryDelete(gradientPath))
-                    throw new IOException($"{ex.Message} 临时渐变文件未能删除，可稍后清理 {gradientPath}");
+                if (sentEffect != null)
+                    throw new InvalidOperationException($"{ex.Message} 未确认 AE 已解除引用，已保留临时文件 {effectPath}");
+                if (!TryDelete(effectPath))
+                    throw new IOException($"{ex.Message} 临时效果文件未能删除，可稍后清理 {effectPath}");
                 throw;
             }
-            var cleanup = gradientPath != null && !TryDelete(gradientPath)
-                ? $" 临时渐变文件未能删除，可稍后清理 {gradientPath}" : "";
+            var cleanup = effectPath != null && !TryDelete(effectPath)
+                ? $" 临时效果文件未能删除，可稍后清理 {effectPath}" : "";
             if (result.Error != null)
             {
                 var detail = result.Warnings.Length == 0 ? "" : $" 写入期间有 {result.Warnings.Length} 条提示。{result.Warnings[0]}";
                 throw new InvalidOperationException(result.Error + detail + cleanup);
             }
-            if (result.Count != Source.Items.Length)
+            if (result.Count + result.Skipped != Source.Items.Length)
                 throw new InvalidDataException("AE 返回的导入数量不符，请检查当前合成。" + cleanup);
             var warnings = Source.Warnings.Concat(result.Warnings).ToArray();
-            var summary = $"已将 {result.Count} 项导入“{Target.Name}”，共 {files.Count} 张 PNG。";
-            if (warnings.Length != 0) summary += $" 有 {warnings.Length} 条样式提示。";
+            var summary = $"已将 {result.Count} 项导入“{Target.Name}”，已导出 {pngCount} 张 PNG。";
+            if (warnings.Length != 0) summary += $" 有 {warnings.Length} 条提示。";
             return (summary + cleanup, warnings);
         }, token);
 
-    private (List<PngAsset> Files, string GradientError) ExportFiles(AdobeSession session, string? gradientPath,
+    private (List<PngAsset?> Files, string EffectError) ExportFiles(AdobeSession session, string? effectPath,
         Action<BackgroundTaskProgress> report, CancellationToken token)
     {
         var snapshot = AdobeSession.Json(Source.Document);
         var total = Source.Files.Length;
-        var pngPercent = gradientPath == null ? 90.0 : 89.0;
-        var files = new List<PngAsset>(total);
+        // 纯参数调整无需导出素材，也要复核排队期间是否已切换文档或选择。
+        if (total == 0 && effectPath == null) session.CheckDocument(snapshot);
+        var pngPercent = effectPath == null ? 90.0 : 89.0;
+        var files = new List<PngAsset?>(total);
         string? temporary = null;
-        Directory.CreateDirectory(OutputDirectory);
+        if (total > 0) Directory.CreateDirectory(OutputDirectory);
         try
         {
-            for (var i = 0; i < total; i++)
+            int? copyId = null;
+            var published = 0;
+            try
             {
-                token.ThrowIfCancellationRequested();
-                var item = Source.Files[i];
-                report(new(pngPercent * i / total, $"正在从 PS 导出第 {i + 1} / {total} 张图片 · {item.Name}"));
-                temporary = Path.Combine(OutputDirectory, $"{Guid.NewGuid():N}.png");
-                var bounds = session.ExportLayer(snapshot, item.Route, temporary, FullCanvas);
-                if (bounds.Width <= 0 || bounds.Height <= 0 || new FileInfo(temporary).Length == 0)
-                    throw new InvalidDataException($"Photoshop 未能导出“{item.Name}”。");
-                files.Add(new(PublishPng(temporary, i + 1, item.Name, token), bounds));
-                temporary = null;
+                for (var i = 0; i < total; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var item = Source.Files[i];
+                    var action = item.Mask ? "检查蒙版" : "导出图片";
+                    report(new(pngPercent * i / total, $"正在{action} {i + 1} / {total} · {item.Name}"));
+                    temporary = Path.Combine(OutputDirectory, $"{Guid.NewGuid():N}.png");
+                    var png = session.ExportLayer(snapshot, item, temporary, FullCanvas, total > 1, copyId);
+                    copyId ??= png.CopyId;
+                    if (item.Mask && png.Bounds == null)
+                    {
+                        files.Add(null);
+                        temporary = null;
+                        continue;
+                    }
+                    if (png.Bounds is not { Width: > 0, Height: > 0 } || new FileInfo(temporary).Length == 0)
+                        throw new InvalidDataException($"Photoshop 未能导出“{item.Name}”。");
+                    var name = item.Mask ? item.Name + " · 蒙版" : item.Name;
+                    files.Add(new(PublishPng(temporary, ++published, name, token), png.Bounds));
+                    temporary = null;
+                }
             }
-            var gradientError = "";
-            if (gradientPath != null)
+            finally
+            {
+                if (copyId is int id) session.CloseExportBatch(snapshot, id, files.Count == total);
+            }
+            var effectError = "";
+            if (effectPath != null)
             {
                 token.ThrowIfCancellationRequested();
-                report(new(pngPercent, "正在传递渐变色标…"));
-                gradientError = session.ExportGradients(snapshot, Source.Gradients, gradientPath, FullCanvas);
+                report(new(pngPercent, "正在传递原生效果参数…"));
+                effectError = session.ExportEffectDocument(snapshot, Source.Effects, effectPath, FullCanvas);
             }
             token.ThrowIfCancellationRequested();
-            return (files, gradientError);
+            return (files, effectError);
         }
         catch (Exception error)
         {
             // 目录可能由多个工程共用，只撤回本次尚未交给 AE 的文件。
             var remaining = new List<string>();
-            foreach (var path in files.Select(file => file.Path).Append(temporary).Append(gradientPath))
+            foreach (var path in files.Select(file => file?.Path).Append(temporary).Append(effectPath))
                 if (path != null && !TryDelete(path)) remaining.Add(path);
             // 任务列表展示最内层异常，清理结果与原始原因需在同一条消息中。
             if (remaining.Count > 0)

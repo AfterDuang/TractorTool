@@ -1,6 +1,46 @@
-function exportLayer(expected, route, path, fullCanvas) {
-    checkDocument(expected);
-    var source = app.activeDocument, copy = null, s = stringIDToTypeID, previous = app.displayDialogs;
+var exportStateName = "TractorTool Export";
+
+// 仅在批量导出的分层副本上创建快照。普通历史步数有限，且显隐变化不一定可撤销。
+function saveExportState() {
+    var c = charIDToTypeID, request = new ActionDescriptor();
+    var snapshot = new ActionReference(), current = new ActionReference();
+    snapshot.putClass(c("SnpS"));
+    request.putReference(c("null"), snapshot);
+    current.putProperty(c("HstS"), c("CrnH"));
+    request.putReference(c("From"), current);
+    request.putString(c("Nm  "), exportStateName);
+    request.putEnumerated(c("Usng"), c("HstS"), c("FllD"));
+    executeAction(c("Mk  "), request, DialogModes.NO);
+}
+
+function closeCopy(copy, restore) {
+    try {
+        if (app.activeDocument.id != copy.id) app.activeDocument = copy;
+        copy.close(SaveOptions.DONOTSAVECHANGES);
+    } finally {
+        if (restore && app.activeDocument.id != restore.id) app.activeDocument = restore;
+    }
+}
+
+function closeExportBatch(expected, copyId, complete) {
+    var source, copy;
+    for (var i = 0; i < app.documents.length; i++) {
+        var doc = app.documents[i];
+        if (doc.id == expected.documentId) source = doc;
+        else if (doc.id == copyId) copy = doc;
+    }
+    // 用户可能已切换或关闭文档。只关闭本批副本，不抢回其他文档的焦点。
+    var active = copy && app.activeDocument.id == copyId;
+    if (copy) closeCopy(copy, active ? source : app.activeDocument);
+    if (complete) {
+        if (!active) throw Error("Photoshop 导出副本已切换或关闭，请重新导入。");
+        checkDocument(expected);
+    }
+    return true;
+}
+
+function exportLayer(expected, item, path, fullCanvas, batch, copyId) {
+    var copy, s = stringIDToTypeID, previous = app.displayDialogs;
     var file = new File(path);
     if (file.exists) throw Error("临时 PNG 已存在，请重新导入。");
 
@@ -48,7 +88,8 @@ function exportLayer(expected, route, path, fullCanvas) {
         if (!layer.visible) layer.visible = true;
         // 迁移和跳过的效果都只在副本中关闭。
         if (step.stripStyles) disableStyles(layer, step.stripStyles);
-        else if (step.resetOpacity && layer.allLocked) layer.allLocked = false;
+        else if ((step.resetOpacity || step.resetBlend) && layer.allLocked) layer.allLocked = false;
+        if (step.resetBlend) layer.blendMode = BlendMode.NORMAL;
         if (step.unclip) layer.grouped = false;
         if (step.resetOpacity) layer.opacity = 100;
         if (step.resetFill) layer.fillOpacity = 100;
@@ -95,29 +136,76 @@ function exportLayer(expected, route, path, fullCanvas) {
             raster.saveAs(file, options, true, Extension.LOWERCASE);
             return { left: left - dx, top: top - dy, width: width, height: height };
         } finally {
-            raster.close(SaveOptions.DONOTSAVECHANGES);
+            closeCopy(raster, copy);
         }
     }
 
-    try {
-        app.displayDialogs = DialogModes.NO;
-        copy = source.duplicate("TractorTool", false);
-        if (copy.id == source.id || app.activeDocument.id != copy.id) throw Error("无法切换到 Photoshop 导出副本。");
+    // 只在分层副本中操作。蒙版通道取自当前活动层，白色实底的 Alpha 将限定 AE 调整范围。
+    function renderMask(route) {
         var layer = copy;
-        for (var level = 0; level < route.length; level++) layer = isolate(layer, route[level]);
+        for (var i = 0; i < route.length; i++) layer = layer.layers[route[i].index];
+        selectOnly(layer);
+        copy.selection.deselect();
+        if (whiteMask(expected)) return false;
 
+        selectOnly(copy.layers[0]);
+        var white = copy.artLayers.add(), color = new SolidColor();
+        color.rgb.hexValue = "FFFFFF";
+        copy.selection.selectAll();
+        copy.selection.fill(color, ColorBlendMode.NORMAL, 100, false);
+        copy.selection.deselect();
+        var request = new ActionDescriptor(), target = new ActionReference(), from = new ActionReference();
+        request.putClass(s("new"), s("channel"));
+        target.putEnumerated(s("channel"), s("channel"), s("mask"));
+        request.putReference(s("at"), target);
+        from.putEnumerated(s("channel"), s("channel"), s("mask"));
+        from.putIdentifier(s("layer"), layer.id);
+        request.putReference(s("using"), from);
+        executeAction(s("make"), request, DialogModes.NO);
+        if (white.id != copy.layers[0].id || white.grouped) throw Error("无法隔离调整层蒙版。");
+        for (var j = 1, count = copy.layers.length; j < count; j++)
+            if (copy.layers[j].visible) copy.layers[j].visible = false;
+        return true;
+    }
+
+    function render() {
         var options = new PNGSaveOptions();
         options.compression = 6;
         options.interlaced = false;
-        if (!fullCanvas) return croppedPng(layer, options);
+        if (item.mask) {
+            if (!renderMask(item.route)) return null;
+        } else {
+            var layer = copy;
+            for (var level = 0; level < item.route.length; level++) layer = isolate(layer, item.route[level]);
+            if (!fullCanvas) return croppedPng(layer, options);
+        }
         copy.saveAs(file, options, true, Extension.LOWERCASE);
         return { left: 0, top: 0, width: expected.width, height: expected.height };
+    }
+
+    var source, result;
+    try {
+        app.displayDialogs = DialogModes.NO;
+        if (copyId === null) {
+            checkDocument(expected);
+            source = app.activeDocument;
+            copy = source.duplicate("TractorTool", false);
+            if (copy.id == source.id || app.activeDocument.id != copy.id) throw Error("无法切换到 Photoshop 导出副本。");
+            if (batch) saveExportState();
+        } else {
+            if (!app.documents.length || app.activeDocument.id != copyId || copyId == expected.documentId)
+                throw Error("Photoshop 导出副本已切换或关闭，请重新导入。");
+            copy = app.activeDocument;
+            copy.activeHistoryState = copy.historyStates.getByName(exportStateName);
+        }
+        result = { bounds: render(), copyId: batch ? copy.id : null };
+        return result;
     } finally {
+        // 单张或首张失败在本次脚本内收尾。交给调用方后，由批次 finally 统一关闭。
         try {
-            if (copy && copy.id != source.id) copy.close(SaveOptions.DONOTSAVECHANGES);
+            if (source && copy && copy.id != source.id && (!batch || !result)) closeCopy(copy, source);
         } finally {
             app.displayDialogs = previous;
-            if (app.activeDocument.id != source.id) app.activeDocument = source;
         }
     }
 }
