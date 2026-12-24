@@ -12,7 +12,7 @@
 
 [E169 本地隔离回归](PROJECT_HISTORY.md#evidence-host-refactor-regression) 已通过，Core 459/459，发布宿主离屏集成 120/120，分发规则通过，235 个宿主文件哈希不变。用户反馈本机测试未发现问题。本轮未核验远端 CI，真实场景的覆盖范围见[开发台账](DEVELOPMENT.md#current-status)。
 
-产品版本仍为 **2.0.0**，已发布标签和附件不变；当前 Contracts API 1.11 / UI API 1.6、Avalonia 12.1.6。正式发布结果见 [E163](PROJECT_HISTORY.md#evidence-release-200-check-fix)，后续开发独立验收。兼容边界见[插件规范](PLUGIN_DEVELOPMENT.md)。
+宿主版本为 **2.0.1**，标签为 `v2.0.1`。Contracts API 1.11 / UI API 1.6、Avalonia 12.1.6 和插件版本保持不变。发布准备见 [E180](PROJECT_HISTORY.md#evidence-release-201)，兼容边界见[插件规范](PLUGIN_DEVELOPMENT.md)。
 
 插件异步等待期间可先打开已就绪工具，管理操作等完整加载后开放。工具和 DLL 只按当前声明下载，历史与待激活版本保留清理保护。任务摘要保存后才对列表可见。
 

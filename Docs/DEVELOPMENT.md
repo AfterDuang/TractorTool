@@ -8,7 +8,7 @@
 
 ## 1. 当前状态
 
-**已发布基线：2.0.0 / `v2.0.0`。** Windows x64 宿主与插件分别定版，沿用 Avalonia 12.1.6；DLL、uv/Python、pnpm/Node、上游归档安装和插件历史版本清理已纳入该版。[正式版](https://github.com/AfterDuang/TractorTool/releases/tag/v2.0.0) 经标签门禁发布，范围见 [E162](PROJECT_HISTORY.md#evidence-release-200)，本地/远端回归及附件证据见 [E163](PROJECT_HISTORY.md#evidence-release-200-check-fix)。
+**宿主版本 2.0.1**　标签为 `v2.0.1`。包含宿主服务重构、主页和页头调整、新增的 PS图层导入AE 插件及 YamlDotNet 许可映射修复。各插件独立定版。打标签前的检查见 [E180](PROJECT_HISTORY.md#evidence-release-201)，正式附件以 [GitHub Releases](https://github.com/AfterDuang/TractorTool/releases) 为准。
 
 **当前开发在 `Dev`。** 宿主重构基于 `main / 31cb8a2`，包含 [E164 宿主修复](PROJECT_HISTORY.md#evidence-host-shutdown-validation-isolation) 和 [E165 检查夹具修正](PROJECT_HISTORY.md#evidence-ci-fixture-path-window)。[E166 外部依赖服务](PROJECT_HISTORY.md#evidence-package-service-roles)、[E167 插件管理、数据迁移和语言环境](PROJECT_HISTORY.md#evidence-host-service-roles) 和 [E168 加载、依赖与任务](PROJECT_HISTORY.md#evidence-startup-dependency-tasks) 已一并提交至 `Dev / bf65ce0`。该轮保持产品版本、插件 SDK、业务插件清单及磁盘格式不变。具体分工见[源码入口](../README.md#阅读与修改入口)。
 
