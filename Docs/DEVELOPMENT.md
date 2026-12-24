@@ -1,6 +1,6 @@
 # TractorTool 开发与验收
 
-更新日期：2026-12-24。本文是**唯一的当前实现和验收台账**。设计见 [架构](ARCHITECTURE.md)，简短交接见 [开发上下文](PROJECT_CONTEXT.md)，旧命令、实施过程与逐轮证据见 [项目历史](PROJECT_HISTORY.md)。
+更新日期：2026-12-25。本文是**唯一的当前实现和验收台账**。设计见 [架构](ARCHITECTURE.md)，简短交接见 [开发上下文](PROJECT_CONTEXT.md)，旧命令、实施过程与逐轮证据见 [项目历史](PROJECT_HISTORY.md)。
 
 入口：[当前实现](#current-status) · [开发操作](#workflow) · [本地产物](#local-artifacts) · [验收台账](#acceptance) · [下一步](#next)。
 
@@ -69,9 +69,11 @@
 
 ### PS图层导入AE 开发版
 
-[0.1.10](Plugins/PsToAe.md) 通过 COM 与 BridgeTalk 读取 PS 选择和 AE 当前合成，按原坐标导入 PNG。“预览选择”只读，导入时重新读取两端状态。导出多张 PNG 时共用一个分层副本，逐张恢复快照并隔离图层，保留进度和取消。默认保留组内图层、可编辑样式和原画布大小。取消“按原画布大小导出”后逐张裁剪并在 AE 恢复位置，预合成仍沿用源画布尺寸。启用可编辑样式时逐项迁移，无法迁移的效果从导出副本移除并提示。渐变叠加和渐变发光共用一份临时 PSD。组蒙版、复杂剪贴等仍可能需要一起渲染。AE 根级与 AEP 同级复用 `TractorTool` 文件夹，重名素材顺延。
+[0.1.13](Plugins/PsToAe.md) 通过 COM 与 BridgeTalk 读取 PS 选择和 AE 当前合成。预览只读，导入时重新读取两端状态。默认保留组内图层、可编辑样式和原画布大小。分层导出每批复用一个副本，支持按实际像素裁剪并在 AE 恢复位置。单选、多选、组、调整层与可拆分剪贴层保留 [AE 原生混合模式](Plugins/PsToAe.md#图层混合模式)。穿透组的顶层预合成保持正常，需要读取父级背景的子预合成可开启折叠变换。组蒙版、复杂剪贴等仍可能需要一起渲染。AE 根级与 AEP 同级复用 `TractorTool` 文件夹，重名素材顺延。
 
-[E182](PROJECT_HISTORY.md#evidence-ps-to-ae-batch) 已完成 0.1.10 源码构建、独立打包和静态复核。大型 PSB 的实际耗时和内存待测。用户反馈对应 [0.1.9 画布开关](PROJECT_HISTORY.md#evidence-ps-to-ae-layer-size) 和 [0.1.8 多选修复](PROJECT_HISTORY.md#evidence-ps-to-ae-multiselect)，[离屏证据](PROJECT_HISTORY.md#evidence-ps-to-ae-options) 对应 0.1.7。
+[14 类原生调整层](Plugins/PsToAe.md#原生调整层)保留可编辑效果。调整与其所选下方内容在预合成内生效，未选下方内容时默认关闭。局部像素蒙版转为 PNG 的 Alpha，全白蒙版不额外落盘。简单参数直接写入，复杂参数与渐变样式每批共用一份临时 PSD。分层时跳过不支持的调整并提示。
+
+[E185](PROJECT_HISTORY.md#evidence-ps-to-ae-blends) 已回读除“正常”外的 26 种图层混合模式，低填充颜色加深有可见差异。[E184](PROJECT_HISTORY.md#evidence-ps-to-ae-pass-through) 已验证 0.1.12 的穿透子组、滤色、剪贴隔离与保守合并。原组只读预览保留 17 个直接子项，未实际导入原稿。[E183](PROJECT_HISTORY.md#evidence-ps-to-ae-adjustments) 已完成 0.1.11 构建、打包和真实 PS/AE 隔离样本传输。14 种效果均已创建，抽查曲线、反相、局部蒙版和剪贴范围的像素值。[E182](PROJECT_HISTORY.md#evidence-ps-to-ae-batch) 的大型 PSB 性能待测。用户反馈对应 [0.1.9 画布开关](PROJECT_HISTORY.md#evidence-ps-to-ae-layer-size) 和 [0.1.8 多选修复](PROJECT_HISTORY.md#evidence-ps-to-ae-multiselect)，[离屏证据](PROJECT_HISTORY.md#evidence-ps-to-ae-options) 对应 0.1.7。
 
 <a id="media-compare"></a>
 
@@ -157,7 +159,7 @@ SDK 版本由根 global.json 与 CI 共用。ZIP 只解压到新目录，不覆�
 
 | 产物 | 用途与证据 |
 | --- | --- |
-| [PS图层导入AE 0.1.10](../artifacts/ps-to-ae-0.1.10/release/TractorTool.PsToAe-0.1.10.zip) | 独立插件 ZIP，[构建与复核记录](PROJECT_HISTORY.md#evidence-ps-to-ae-batch)，按 [A34 验收方法](Plugins/PsToAe.md#验收方法)使用工程副本 |
+| [PS图层导入AE 0.1.13](../artifacts/ps-to-ae-0.1.13/release/TractorTool.PsToAe-0.1.13.zip) | 独立插件 ZIP，[构建与实机记录](PROJECT_HISTORY.md#evidence-ps-to-ae-blends)，按 [A34 验收方法](Plugins/PsToAe.md#验收方法)使用工程副本 |
 | [Python 测试插件 1.1.0](../artifacts/environment-probes-20261128/python/Test.PythonEnvironmentProbe-1.1.0.zip) | 使用真实 idna 依赖处理用户输入，提供持续运行/失败场景及结果文件；[验收步骤](../tests/PythonEnvironmentProbePlugin/README.md)，不进入正式分发 |
 | [Node 测试插件 1.1.0](../artifacts/environment-probes-20261128/node/Test.NodeEnvironmentProbe-1.1.0.zip) | 使用真实 is-number 依赖处理用户输入，提供持续运行/失败场景及结果文件；[验收步骤](../tests/NodeEnvironmentProbePlugin/README.md)，不进入正式分发 |
 
@@ -223,7 +225,7 @@ E164 未改变插件接口，以上既有插件包仍可使用。历史版本清
 
 下表是整版产品验收，不以 M1 子项通过代替完整条目通过。无界面、真实 UI、媒体和硬件证据分别记录。
 
-**本轮验收范围**　E171–E179、E181 对应 A34，E170 对应 A01。E166–E168 涉及 A02–A07、A21–A24、A30–A33。[E169](PROJECT_HISTORY.md#evidence-host-refactor-regression) 补充本地 Core、发布宿主离屏和分发规则检查。下表既有专项证据仍以各自记录的版本和场景为准。
+**本轮验收范围**　E171–E179、E181–E185 对应 A34，E170 对应 A01。E166–E168 涉及 A02–A07、A21–A24、A30–A33。[E169](PROJECT_HISTORY.md#evidence-host-refactor-regression) 补充本地 Core、发布宿主离屏和分发规则检查。下表既有专项证据仍以各自记录的版本和场景为准。
 
 **E62 用户本机测试反馈**：当轮列出的依赖安装、拒绝后重试、修复/清理、视频/GPU、插件升级及数据迁移已测试，暂未发现问题。未提供具体构建哈希、GPU 型号、逐帧/音画测量或故障注入明细，因此下表保留这些专项覆盖的缺口，不将用户反馈扩写成自动检查或全硬件矩阵通过。该反馈不覆盖 E104 后的新迁移/重置语义。未单列的媒体细项沿用各自状态，不重复要求常规使用回归。
 
@@ -262,7 +264,7 @@ E164 未改变插件接口，以上既有插件包仍可使用。历史版本清
 | A31 | uv / Python | 无全局 Python 前提下自动准备固定工具链，按锁安装并真实调用；拒绝/取消/断网重试、环境隔离、来源约束及清理正确 | 集成、真实网络/进程、UI | E148/E149 用户常规测试未发现问题；E151 输入/旧来源、共享确认取消及重试、租约和缓存隔离检查通过。真实工具链下载、断网/离线调用及可见确认流程仍待逐项确认。E164 单记录故障隔离已实现，健康环境可用，结构及迁移仍严格；对应检查已随 E165 隔离回归通过，真实场景仍待验收。 |
 | A32 | pnpm / Node | 无全局 Node 前提下自动准备固定工具链，按锁安装并真实调用；安装脚本/钩子不绕过策略，链接不越界，取消无残留进程 | 集成、真实网络/进程、UI | E150 用户常规反馈及 E151 隔离证据保留。E154 暴露 pnpm 正常项目登记 junction 被误拦截；E155 修复已构建并静态复核，pnpm 登记夹具已随 E163 通过。用户后续运行确认预期进程失败正确进入任务 Error；真实安装/取消、重复准备及清缓存待逐项验收。E164 单记录故障隔离已实现，坏环境原样保留；对应检查已随 E165 隔离回归通过，真实场景仍待验收。 |
 | A33 | 扩展数据与兼容 | uv/Node/DLL 分类及旧同名目录保护；多版本与回退引用、占用保护、缓存独立清理；新根重建验证后切换，失败/中断保留原数据；不修改插件代码和业务数据 | 集成、故障恢复、Windows UI | E151 分类/冲突、卸载分阶段中断、混合迁移重试及源/目标污染的隔离回归通过；含真实 AppLog 的失败启动日志与过期日志场景。E160 依赖移出前复查、来源快照及重置恢复用例已随 E163 通过。迁移重建使用安装夹具，真实语言环境迁移、磁盘断连及 Windows UI 专项未验，不标全项完成。E164 正常启动逐记录隔离，但迁移继续严格拒绝坏记录；对应检查已随 E165 隔离回归通过，真实场景仍待验收。 |
-| A34 | [PS图层导入AE](Plugins/PsToAe.md#验收方法) | 预览与重读、画布与图层尺寸、原位多选、嵌套组与显隐、剪贴、穿透背景、可编辑样式、重复导入、撤销、取消和工程重开 | Windows UI、真实 PS/AE | E182 待对比大型 PSB 的耗时、峰值内存和逐张输出，检查切换文档与取消时副本释放。E181 画布开关与 E179 多选修复均收到用户反馈，测试未发现问题。尚未逐项确认两种尺寸的坐标对照、越界渐变、奇数尺寸、嵌套定位、两种点选顺序、实机缩放、图标与选项对齐、窄窗进度和结果、多层导出、同层投影和内阴影等可编辑样式、图案跳过、零填充、渐变和临时引用、目录复用及异常恢复 |
+| A34 | [PS图层导入AE](Plugins/PsToAe.md#验收方法) | 预览与重读、画布与图层尺寸、原位多选、嵌套组与显隐、剪贴、穿透背景、图层混合模式、可编辑样式、原生调整与局部蒙版、重复导入、撤销、取消和工程重开 | Windows UI、真实 PS/AE | E185 已验证单层、多选、组和调整层等混合路径，待用实际图稿复核穿透、填充、图层样式及溶解。E184 已测四组穿透与剪贴样本。E183 已测 14 类调整的创建、单选保护和部分像素结果。待核对真实工程调色、分色范围、蒙版羽化、渐变共存、撤销和重开。E182 待对比大型 PSB 耗时、峰值内存、逐张输出、切换文档与取消释放。E181 和 E179 已获用户反馈。其余待核对两种尺寸与奇数边界、嵌套定位、多选顺序、缩放与窄窗、同层多样式、图案跳过、零填充、越界渐变、目录复用与异常恢复 |
 
 
 ## 5. 验证与发布要求

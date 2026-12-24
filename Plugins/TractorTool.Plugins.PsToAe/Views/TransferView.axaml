@@ -136,12 +136,12 @@
                    Foreground="{DynamicResource AppLogWarningBrush}"
                    Text="画布尺寸不同。图层按左上角对齐，保持原尺寸，超出合成的部分不可见。" />
         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8"
-              IsVisible="{Binding StyleWarning, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}">
+              IsVisible="{Binding ImportWarning, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}">
           <ui:ToolIcon Kind="Warning" Foreground="{DynamicResource AppLogWarningBrush}" FontSize="16"
                        VerticalAlignment="Top" Margin="0,2,0,0" />
-          <TextBlock Grid.Column="1" Text="{Binding StyleWarning}" AutomationProperties.LiveSetting="Polite" />
+          <TextBlock Grid.Column="1" Text="{Binding ImportWarning}" AutomationProperties.LiveSetting="Polite" />
         </Grid>
-        <Expander Header="样式与合成详情" IsVisible="{Binding Notes, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}">
+        <Expander Header="调整层、样式与合成详情" IsVisible="{Binding Notes, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}">
           <SelectableTextBlock Text="{Binding Notes}" TextWrapping="Wrap" />
         </Expander>
       </StackPanel>

@@ -15,10 +15,11 @@ public sealed partial class TransferViewModel : ObservableObject
 {
     private readonly PluginContext _context;
     private bool _stopped;
+    private bool _imported;
 
     [ObservableProperty] private TransferPreview? _preview;
     [ObservableProperty] private string _notes = "";
-    [ObservableProperty] private string _styleWarning = "";
+    [ObservableProperty] private string _importWarning = "";
     [ObservableProperty] private bool _splitGroups = true;
     [ObservableProperty] private bool _editableStyles = true;
     [ObservableProperty] private bool _fullCanvas = true;
@@ -48,16 +49,17 @@ public sealed partial class TransferViewModel : ObservableObject
 
     private void InvalidatePreview()
     {
-        // 选项只影响下次导入，保留上一批素材和它的实际提醒。
-        if (Preview == null || (!HasError && OutputPath.Length != 0)) return;
+        // 纯调整层可能没有 PNG，仍需保留导入结果及提醒。
+        if (Preview == null || _imported) return;
         ResetPreview();
         if (!HasError) Status = "导入方式已更改，可重新预览或直接导入。";
     }
 
     private void ResetPreview()
     {
+        _imported = false;
         Preview = null;
-        Notes = StyleWarning = "";
+        Notes = ImportWarning = "";
     }
 
     private void ShowPreview(LayerTransfer transfer)
@@ -66,9 +68,11 @@ public sealed partial class TransferViewModel : ObservableObject
         var doc = source.Document;
         var count = source.Items.Length;
         var names = source.Items.Take(6).Select(x => x.Children != null ? $"{x.Name}（组）" : x.Name);
+        var masks = source.Files.Count(x => x.Mask);
+        var exportSummary = masks > 0 ? $"{source.Files.Length - masks} 张底图 · {masks} 个蒙版" : $"{source.Files.Length} 张 PNG";
         Preview = new(doc.DocumentName, $"Photoshop · {doc.Width} × {doc.Height}",
             $"{target.Name} · {Path.GetFileName(target.ProjectPath)}", $"After Effects · {target.Width} × {target.Height}",
-            $"{count} 项 · {source.Files.Length} 张 PNG",
+            $"{count} 项 · {exportSummary}",
             string.Join("、", names) + (count > 6 ? "…" : ""),
             doc.Width != target.Width || doc.Height != target.Height);
         ShowDetails(source.Notes, source.Warnings);
@@ -76,7 +80,7 @@ public sealed partial class TransferViewModel : ObservableObject
 
     private void ShowDetails(string[] notes, string[] warnings)
     {
-        StyleWarning = warnings.Length switch
+        ImportWarning = warnings.Length switch
         {
             0 => "",
             1 => warnings[0],
@@ -130,7 +134,8 @@ public sealed partial class TransferViewModel : ObservableObject
             var result = await transfer.ImportAsync((update, directory) =>
             {
                 publishedDirectory = directory;
-                progress.Report(update);
+                // 宿主按阶段变更和百分比记录日志，逐层进度只在插件页显示。
+                progress.Report(directory == null ? new(update.Percent, "正在从 Photoshop 导出") : update);
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (!IsBusy || token.IsCancellationRequested) return;
@@ -147,6 +152,7 @@ public sealed partial class TransferViewModel : ObservableObject
         switch (snapshot.State)
         {
             case BackgroundTaskState.Succeeded:
+                _imported = true;
                 ShowDetails(source.Notes, warnings);
                 Status = $"{snapshot.Result} 可在 AE 中一次撤销。";
                 break;

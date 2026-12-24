@@ -1,9 +1,22 @@
-// AE 通过分层 PSD 读取完整的渐变色标。临时文档只含样式和占位像素。
-function exportGradients(expected, plans, path, fullCanvas) {
+// 每批只传一次渐变色标和复杂调整参数，不复制原稿或原图层。
+function exportEffectDocument(expected, plans, path, fullCanvas) {
     checkDocument(expected);
     var source = app.activeDocument, file = new File(path), s = stringIDToTypeID;
     var minX = 0, minY = 0, maxX = expected.width, maxY = expected.height;
-    if (file.exists) throw Error("临时渐变文件已存在，请重新导入。");
+    if (file.exists) throw Error("临时效果文件已存在，请重新导入。");
+
+    function adjustment(plan) {
+        var list = describe(plan.id).getList(s("adjustment"));
+        var type = list.getObjectType(0);
+        if (type != s(plan.kind)) throw Error("调整类型已变化，请重新读取所选图层。");
+        // 保留曲线、分色范围等完整参数。蒙版、剪贴和透明度由最终 AE 图层处理。
+        var request = new ActionDescriptor(), ref = new ActionReference(), settings = new ActionDescriptor();
+        ref.putClass(s("adjustmentLayer"));
+        request.putReference(s("null"), ref);
+        settings.putObject(s("type"), type, list.getObjectValue(0));
+        request.putObject(s("using"), s("adjustmentLayer"), settings);
+        return { id: plan.id, request: request };
+    }
 
     function gradient(plan) {
         var desc = describe(plan.id), active = activeEffects(desc);
@@ -51,21 +64,26 @@ function exportGradients(expected, plans, path, fullCanvas) {
     var temp = null, previous = app.displayDialogs;
     try {
         // 必须在切换活动文档前读完原图层，图层 ID 只在对应文档内有效。
-        var styles = [], lastError = "";
+        var styles = [], adjustments = [], lastError = "";
         for (var i = 0; i < plans.length; i++) {
-            try { styles.push(gradient(plans[i])); }
-            catch (error) { lastError = error.message; }
+            var plan = plans[i];
+            try {
+                if (plan.kind) adjustments.push(adjustment(plan));
+                else styles.push(gradient(plan));
+            } catch (error) { lastError = error.message; }
         }
-        if (!styles.length) throw Error(lastError);
+        if (!styles.length && !adjustments.length) throw Error(lastError);
         app.displayDialogs = DialogModes.NO;
-        temp = app.documents.add(UnitValue(maxX - minX, "px"), UnitValue(maxY - minY, "px"), source.resolution, "TractorTool",
-            NewDocumentMode.RGB, DocumentFill.TRANSPARENT, 1, BitsPerChannelType.EIGHT);
-        if (temp.id == source.id || app.activeDocument.id != temp.id) throw Error("无法切换到临时渐变文档。");
+        // 调整参数与图层边界无关，仅有调整层时使用微型白底文档。
+        var width = styles.length ? maxX - minX : 8, height = styles.length ? maxY - minY : 8;
+        temp = app.documents.add(UnitValue(width, "px"), UnitValue(height, "px"), source.resolution, "TractorTool",
+            NewDocumentMode.RGB, styles.length ? DocumentFill.TRANSPARENT : DocumentFill.WHITE, 1, BitsPerChannelType.EIGHT);
+        if (temp.id == source.id || app.activeDocument.id != temp.id) throw Error("无法切换到临时效果文档。");
 
         var white = new SolidColor();
         white.rgb.hexValue = "FFFFFF";
         // 保留一个空层以便单个渐变也能作为分层文档导入。只给成功的占位层命名。
-        temp.activeLayer.visible = false;
+        if (styles.length) temp.activeLayer.visible = false;
         var written = 0;
         for (var j = 0; j < styles.length; j++) {
             var layer = temp.artLayers.add();
@@ -78,8 +96,16 @@ function exportGradients(expected, plans, path, fullCanvas) {
                 written++;
             } catch (error) {
                 lastError = error.message;
+                temp.selection.deselect();
                 layer.remove();
             }
+        }
+        for (var k = 0; k < adjustments.length; k++) {
+            try {
+                executeAction(s("make"), adjustments[k].request, DialogModes.NO);
+                temp.activeLayer.name = "TT_A_" + adjustments[k].id;
+                written++;
+            } catch (error) { lastError = error.message; }
         }
         if (!written) throw Error(lastError);
 
@@ -91,10 +117,10 @@ function exportGradients(expected, plans, path, fullCanvas) {
         save.putInteger(s("documentID"), temp.id);
         save.putBoolean(s("copy"), true);
         executeAction(s("save"), save, DialogModes.NO);
-        if (!file.exists) throw Error("Photoshop 未生成临时渐变文件。");
+        if (!file.exists) throw Error("Photoshop 未生成临时效果文件。");
         return "";
     } catch (error) {
-        return "导出渐变效果失败。" + error.message;
+        return "导出临时效果文件失败。" + error.message;
     } finally {
         try {
             if (temp && temp.id != source.id) temp.close(SaveOptions.DONOTSAVECHANGES);

@@ -1,11 +1,15 @@
-function selectLayers(comp, layers) {
-    comp.openInViewer().setActive();
+function clearLayerSelection(comp) {
     var selected = comp.selectedLayers;
     for (var i = 0; i < selected.length; i++) selected[i].selected = false;
+}
+
+function selectLayers(comp, layers) {
+    comp.openInViewer().setActive();
+    clearLayerSelection(comp);
     for (var j = 0; j < layers.length; j++) layers[j].selected = true;
 }
 
-function warnStyle(warnings, name, style, reason) {
+function warnEffect(warnings, name, style, reason) {
     var message = String(reason.message || reason).replace(/。$/, "");
     warnings.push("“" + name + "” · " + style + "已忽略（" + message + "）");
 }
@@ -59,7 +63,7 @@ function applyStyles(comp, layer, styles, warnings) {
         checkSelection();
         var command = commands[key], values = styles[key];
         if (menuError) {
-            warnStyle(warnings, layer.name, command[1], menuError);
+            warnEffect(warnings, layer.name, command[1], menuError);
             continue;
         }
         try {
@@ -88,42 +92,63 @@ function applyStyles(comp, layer, styles, warnings) {
                 failed.enabled = false;
                 if (failed.enabled) throw Error("无法停用“" + layer.name + "”未完整写入的" + command[1] + "。");
             }
-            warnStyle(warnings, layer.name, command[1], error);
+            warnEffect(warnings, layer.name, command[1], error);
         }
     }
     if (styles.globalAngle !== undefined) {
-        try {
-            write(blendOptions().property("ADBE Global Angle2"), styles.globalAngle);
-            if (styles.globalAltitude !== undefined)
-                write(blendOptions().property("ADBE Global Altitude2"), styles.globalAltitude);
-        } catch (_) { warnings.push("“" + layer.name + "” · 全局光未完整迁移，请核对光照角度"); }
+        try { write(blendOptions().property("ADBE Global Angle2"), styles.globalAngle); }
+        catch (_) { warnings.push("“" + layer.name + "” · 全局光未完整迁移，请核对光照角度"); }
     }
     if (styles.fillOpacity !== undefined) {
         try {
             write(blendOptions().property("ADBE Adv Blend Group").property("ADBE Layer Fill Opacity2"), styles.fillOpacity);
-        } catch (error) { warnStyle(warnings, layer.name, "填充不透明度", error); }
+        } catch (_) {
+            // PS 底图已恢复为完全填充，不能让零填充的实色内容意外显现。
+            warnings.push("“" + layer.name + "”无法单独设置填充，已折算到图层不透明度，请核对样式");
+            return styles.fillOpacity / 100;
+        }
+    }
+    return 1;
+}
+
+function addNumericAdjustment(container, source, plan) {
+    var layer = container.layers.add(source, container.duration);
+    try {
+        layer.adjustmentLayer = true;
+        var effect = layer.property("ADBE Effect Parade").addProperty(plan.matchName);
+        for (var i = 0; i < plan.values.length; i++) {
+            var index = (plan.first || 1) + i;
+            var prop = effect.property(plan.matchName + "-" + ("000" + index).slice(-4));
+            if (!prop) throw Error("AE 缺少调整参数。");
+            prop.setValue(plan.values[i]);
+            if (Math.abs(prop.value - plan.values[i]) > 0.0001)
+                throw Error("无法保留参数“" + prop.name + "”。");
+        }
+        return { layer: layer };
+    } catch (error) {
+        layer.remove();
+        return { error: error.message || error.toString() };
     }
 }
 
-function importLayers(target, tree, files, folderName, gradientPath) {
+function importLayers(target, tree, files, folderName, effectPath) {
     // 返回结构化回执表示临时文件可以释放。仍有引用或通信中断时，调用方会保留文件。
     var warnings = [];
     try {
-        var count = placeLayers(target, tree, files, folderName, gradientPath, warnings);
-        return { count: count, error: null, warnings: warnings };
+        return placeLayers(target, tree, files, folderName, effectPath, warnings);
     } catch (error) {
-        if (gradientPath && gradientInUse(gradientPath)) throw error;
+        if (effectPath && effectDocumentInUse(effectPath)) throw error;
         return { count: 0, error: error.message || error.toString(), warnings: warnings };
     }
 }
 
-function placeLayers(target, tree, files, folderName, gradientPath, warnings) {
+function placeLayers(target, tree, files, folderName, effectPath, warnings) {
     var current = readTarget(), project = app.project, comp = project.activeItem;
     if (current.application != target.application || current.projectPath != target.projectPath || current.compId != target.compId ||
         current.width != target.width || current.height != target.height)
         throw Error("AE 工程或当前合成已改变。请切回目标合成后重新导入。");
 
-    var originalSelection = comp.selectedLayers, created = [], topLayers = [], folder, gradients;
+    var originalSelection = comp.selectedLayers, created = [], topLayers = [], skipped = 0, folder, effects, solid;
     function own(item) {
         created.push(item);
         return item;
@@ -153,30 +178,62 @@ function placeLayers(target, tree, files, folderName, gradientPath, warnings) {
     function createLayer(container, source, node) {
         var plan = node.styles && node.styles.gradients;
         if (plan) {
-            var result = gradients.add ? gradients.add(container, source, plan) : gradients;
+            var result = effects.add ? effects.add(container, source, plan) : effects;
             for (var i = 0; i < plan.effects.length; i++) {
                 var effect = plan.effects[i];
                 if (!result.layer || result.missing[effect.name])
-                    warnStyle(warnings, node.name, effect.label, result.error || "AE 未保留此渐变样式");
+                    warnEffect(warnings, node.name, effect.label, result.error || "AE 未保留此渐变样式");
             }
             if (result.layer) return result.layer;
         }
         return container.layers.add(source, container.duration);
     }
+
+    // 全白蒙版与无蒙版的调整层共用一份实色素材。局部调整直接使用蒙版 PNG 的 Alpha。
+    function adjustmentLayer(container, node) {
+        var plan = node.adjustment, asset = files[node.fileIndex], source;
+        if (asset) source = importPng(asset);
+        else {
+            if (!solid) {
+                var before = project.numItems;
+                var temp = container.layers.addSolid([1, 1, 1], "调整层", tree.width, tree.height, 1, container.duration);
+                solid = own(temp.source);
+                temp.remove();
+                // addSolid 首次调用可能同时新建“纯色”文件夹。仅撤回本次自动创建且已清空的目录。
+                var parent = solid.parentFolder;
+                solid.parentFolder = folder;
+                if (project.numItems == before + 2 && parent.numItems == 0) parent.remove();
+            }
+            source = solid;
+        }
+        var result = plan.values ? addNumericAdjustment(container, source, plan) :
+            (effects.addAdjustment ? effects.addAdjustment(container, source, plan) : effects);
+        if (!result.layer) warnEffect(warnings, node.name, plan.label, result.error);
+        return result.layer;
+    }
+
     function addLayers(container, nodes) {
         // AE 每次插入到最上方，每一级都从 PS 最底层开始。
         for (var i = nodes.length - 1; i >= 0; i--) {
-            var node = nodes[i], source, left = 0, top = 0;
-            if (node.children) {
+            var node = nodes[i], layer = null, source, left = 0, top = 0;
+            if (node.adjustment) {
+                layer = adjustmentLayer(container, node);
+            } else if (node.children) {
                 source = own(folder.items.addComp(node.name, tree.width, tree.height, 1, comp.duration, comp.frameRate));
                 addLayers(source, node.children);
+                if (source.numLayers) layer = createLayer(container, source, node);
             } else {
                 var asset = files[node.fileIndex];
-                source = importPng(asset);
+                layer = createLayer(container, importPng(asset), node);
                 left = asset.bounds.left;
                 top = asset.bounds.top;
             }
-            var layer = own(createLayer(container, source, node));
+            if (!layer) {
+                if (container === comp) skipped++;
+                continue;
+            }
+            own(layer);
+            source = layer.source;
             layer.name = node.name;
             layer.startTime = 0;
             layer.inPoint = 0;
@@ -185,9 +242,16 @@ function placeLayers(target, tree, files, folderName, gradientPath, warnings) {
             var center = [source.width / 2, source.height / 2];
             layer.anchorPoint.setValue(center);
             layer.position.setValue([left + center[0], top + center[1]]);
-            if (node.styles) applyStyles(container, layer, node.styles, warnings);
+            if (node.collapse) layer.collapseTransformation = true;
+            var fill = node.styles ? applyStyles(container, layer, node.styles, warnings) : 1;
+            if (node.blendMode) {
+                var mode = BlendingMode[node.blendMode];
+                if (mode === undefined) throw Error("AE 不支持“" + node.name + "”的混合模式 " + node.blendMode + "。");
+                layer.blendingMode = mode;
+                if (layer.blendingMode != mode) throw Error("AE 未保留“" + node.name + "”的混合模式。");
+            }
             if (node.clipped) layer.preserveTransparency = true;
-            layer.opacity.setValue(node.opacity);
+            layer.opacity.setValue(node.opacity * fill);
             layer.enabled = node.visible;
             if (container === comp) topLayers.push(layer);
         }
@@ -196,12 +260,23 @@ function placeLayers(target, tree, files, folderName, gradientPath, warnings) {
     app.beginUndoGroup("PS图层导入AE");
     try {
         folder = assetFolder();
-        gradients = gradientPath ? openGradients(gradientPath) :
-            { error: tree.gradientError || "没有可用的渐变 PSD。" };
+        effects = effectPath ? openEffectDocument(effectPath) :
+            { error: tree.effectError || "没有可用的临时效果 PSD。" };
         try { addLayers(comp, tree.items); }
-        finally { if (gradients.dispose) gradients.dispose(); }
+        finally { if (effects.dispose) effects.dispose(); }
+        if (!topLayers.length) throw Error("没有可导入的图层，请核对调整效果。");
+        // 某个调整效果无法创建时，只清理本次未被采用的素材或空预合成。
+        if (warnings.length) {
+            for (var i = created.length - 1; i >= 0; i--) {
+                var item = created[i];
+                if ((item instanceof FootageItem || item instanceof CompItem) && !item.usedIn.length) {
+                    item.remove();
+                    created.splice(i, 1);
+                }
+            }
+        }
         selectLayers(comp, topLayers);
-        return topLayers.length;
+        return { count: topLayers.length, skipped: skipped, error: null, warnings: warnings };
     } catch (error) {
         var incomplete = false;
         for (var n = created.length - 1; n >= 0; n--) {

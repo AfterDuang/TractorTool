@@ -8,12 +8,12 @@ internal sealed class AdobeSession(object photoshop)
     private static readonly string Result = Read("Result");
     private static readonly string Document = Read("Document");
     private static readonly string Effects = Read("ActiveEffects");
-    private static readonly string SelectionScript = Document + Effects + Read("Styles") + Read("Selection");
+    private static readonly string SelectionScript = Document + Effects + Read("Styles") + Read("Adjustments") + Read("Selection");
     private static readonly string PngScript = Document + Read("Photoshop");
-    private static readonly string GradientScript = Document + Effects + Read("GradientDocument");
+    private static readonly string EffectDocument = Document + Effects + Read("EffectDocument");
     private static readonly string TargetScript = Read("Target");
     private static readonly string ImportScript = TargetScript + Read("AfterEffects");
-    private static readonly string GradientLayers = Read("GradientLayers");
+    private static readonly string EffectLayers = Read("EffectLayers");
     private static readonly string Bridge = Read("Bridge");
 
     // COM 指针只在创建它的 STA 线程使用。只附着已打开的 PS，不启动或退出用户的软件。
@@ -46,22 +46,25 @@ internal sealed class AdobeSession(object photoshop)
 
     public Composition ReadTarget() => InAfterEffects<Composition>(TargetScript, "readTarget()", 15);
 
-    public ExportedPng ExportLayer(string snapshot, JsonElement route, string path, bool fullCanvas, bool batch, int? copyId) =>
+    public void CheckDocument(string snapshot) =>
+        Execute<bool>(Wrap(Document, $"checkDocument({snapshot})"));
+
+    public ExportedPng ExportLayer(string snapshot, PngExport item, string path, bool fullCanvas, bool batch, int? copyId) =>
         Execute<ExportedPng>(Wrap(PngScript,
-            $"exportLayer({snapshot},{Json(route)},{Json(path)},{Json(fullCanvas)},{Json(batch)},{Json(copyId)})"));
+            $"exportLayer({snapshot},{Json(item)},{Json(path)},{Json(fullCanvas)},{Json(batch)},{Json(copyId)})"));
 
     public void CloseExportBatch(string snapshot, int copyId, bool complete) =>
         Execute<bool>(Wrap(PngScript, $"closeExportBatch({snapshot},{copyId},{Json(complete)})"));
 
-    public string ExportGradients(string snapshot, JsonElement[] gradients, string path, bool fullCanvas) =>
-        Execute<string>(Wrap(GradientScript, $"exportGradients({snapshot},{Json(gradients)},{Json(path)},{Json(fullCanvas)})"));
+    public string ExportEffectDocument(string snapshot, JsonElement[] effects, string path, bool fullCanvas) =>
+        Execute<string>(Wrap(EffectDocument, $"exportEffectDocument({snapshot},{Json(effects)},{Json(path)},{Json(fullCanvas)})"));
 
-    public ImportResult ImportLayers(Composition target, Selection source, List<PngAsset> files, string folderName,
-        string? gradientPath, string gradientError)
+    public ImportResult ImportLayers(Composition target, Selection source, List<PngAsset?> files, string folderName,
+        string? effectPath, string effectError)
     {
-        var tree = Json(new { source.Document.Width, source.Document.Height, source.Items, gradientError });
-        var call = $"importLayers({Json(target)},{tree},{Json(files)},{Json(folderName)},{Json(gradientPath)})";
-        return InAfterEffects<ImportResult>(gradientPath == null ? ImportScript : ImportScript + GradientLayers, call, 120);
+        var tree = Json(new { source.Document.Width, source.Document.Height, source.Items, effectError });
+        var call = $"importLayers({Json(target)},{tree},{Json(files)},{Json(folderName)},{Json(effectPath)})";
+        return InAfterEffects<ImportResult>(effectPath == null ? ImportScript : ImportScript + EffectLayers, call, 120);
     }
 
     private T InAfterEffects<T>(string body, string call, int timeout)
