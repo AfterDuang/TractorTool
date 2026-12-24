@@ -1,5 +1,5 @@
 // 只读阶段生成 AE 层级和 PS 导出路径。路径按面板索引记录，文档副本的层 ID 可能不同。
-function readSelection(splitGroups, editableStyles) {
+function readSelection(splitGroups, editableStyles, fullCanvas) {
     var doc = documentSnapshot(), s = stringIDToTypeID, selected = {};
     var items = [], files = [], notes = [], gradients = [], warnings = [];
     var descriptors = {}, remaining = doc.selectedIds.length;
@@ -84,9 +84,11 @@ function readSelection(splitGroups, editableStyles) {
         var active = activeEffects(info.desc);
         if (top && !info.group && info.visible && !active.length) {
             var bounds = layer.bounds;
-            if (bounds[2].as("px") <= Math.max(0, bounds[0].as("px")) ||
-                bounds[3].as("px") <= Math.max(0, bounds[1].as("px")) ||
-                bounds[0].as("px") >= doc.width || bounds[1].as("px") >= doc.height)
+            var left = bounds[0].as("px"), topEdge = bounds[1].as("px");
+            var right = bounds[2].as("px"), bottom = bounds[3].as("px");
+            if (right <= left || bottom <= topEdge)
+                throw Error("“" + output.name + "”没有可导出的内容。");
+            if (fullCanvas && (right <= 0 || bottom <= 0 || left >= doc.width || topEdge >= doc.height))
                 throw Error("“" + output.name + "”在画布内没有可导出的内容。");
         }
         var step = { index: info.index, clips: clipCount };

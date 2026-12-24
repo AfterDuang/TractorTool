@@ -10,6 +10,8 @@ internal sealed record SourceLayer(string Name, bool Visible, double Opacity, bo
 
 // Route 只由 PS 生成和解释。AE 通过 FileIndex 引用实际落盘的 PNG。
 internal sealed record PngExport(string Name, JsonElement Route);
+internal sealed record PngBounds(int Left, int Top, int Width, int Height);
+internal sealed record PngAsset(string Path, PngBounds Bounds);
 
 internal sealed record Selection(SourceDocument Document, SourceLayer[] Items, PngExport[] Files,
     string[] Notes, JsonElement[] Gradients, string[] Warnings);
@@ -18,19 +20,19 @@ internal sealed record Composition(string ProjectPath, int CompId, string Name, 
 
 internal sealed record ImportResult(int Count, string? Error, string[] Warnings);
 
-internal sealed record LayerTransfer(Selection Source, Composition Target)
+internal sealed record LayerTransfer(Selection Source, Composition Target, bool FullCanvas)
 {
     private const string FolderName = "TractorTool";
 
     private string OutputDirectory { get; } = Path.Combine(
         Path.GetDirectoryName(Target.ProjectPath) ?? throw new InvalidDataException("无法定位 AE 工程目录。"), FolderName);
 
-    public static Task<LayerTransfer> InspectAsync(bool splitGroups, bool editableStyles, CancellationToken token) =>
+    public static Task<LayerTransfer> InspectAsync(bool splitGroups, bool editableStyles, bool fullCanvas, CancellationToken token) =>
         AdobeSession.RunAsync(session =>
         {
-            var selection = session.ReadSelection(splitGroups, editableStyles);
+            var selection = session.ReadSelection(splitGroups, editableStyles, fullCanvas);
             token.ThrowIfCancellationRequested();
-            return new LayerTransfer(selection, session.ReadTarget());
+            return new LayerTransfer(selection, session.ReadTarget(), fullCanvas);
         }, token);
 
     public Task<(string Summary, string[] Warnings)> ImportAsync(Action<BackgroundTaskProgress, string?> report, CancellationToken token) =>
@@ -68,13 +70,13 @@ internal sealed record LayerTransfer(Selection Source, Composition Target)
             return (summary + cleanup, warnings);
         }, token);
 
-    private (List<string> Files, string GradientError) ExportFiles(AdobeSession session, string? gradientPath,
+    private (List<PngAsset> Files, string GradientError) ExportFiles(AdobeSession session, string? gradientPath,
         Action<BackgroundTaskProgress> report, CancellationToken token)
     {
         var snapshot = AdobeSession.Json(Source.Document);
         var total = Source.Files.Length;
         var pngPercent = gradientPath == null ? 90.0 : 89.0;
-        var files = new List<string>(total);
+        var files = new List<PngAsset>(total);
         string? temporary = null;
         Directory.CreateDirectory(OutputDirectory);
         try
@@ -85,9 +87,10 @@ internal sealed record LayerTransfer(Selection Source, Composition Target)
                 var item = Source.Files[i];
                 report(new(pngPercent * i / total, $"正在从 PS 导出第 {i + 1} / {total} 张图片 · {item.Name}"));
                 temporary = Path.Combine(OutputDirectory, $"{Guid.NewGuid():N}.png");
-                if (!session.ExportLayer(snapshot, item.Route, temporary) || new FileInfo(temporary).Length == 0)
+                var bounds = session.ExportLayer(snapshot, item.Route, temporary, FullCanvas);
+                if (bounds.Width <= 0 || bounds.Height <= 0 || new FileInfo(temporary).Length == 0)
                     throw new InvalidDataException($"Photoshop 未能导出“{item.Name}”。");
-                files.Add(PublishPng(temporary, i + 1, item.Name, token));
+                files.Add(new(PublishPng(temporary, i + 1, item.Name, token), bounds));
                 temporary = null;
             }
             var gradientError = "";
@@ -95,7 +98,7 @@ internal sealed record LayerTransfer(Selection Source, Composition Target)
             {
                 token.ThrowIfCancellationRequested();
                 report(new(pngPercent, "正在传递渐变色标…"));
-                gradientError = session.ExportGradients(snapshot, Source.Gradients, gradientPath);
+                gradientError = session.ExportGradients(snapshot, Source.Gradients, gradientPath, FullCanvas);
             }
             token.ThrowIfCancellationRequested();
             return (files, gradientError);
@@ -103,11 +106,9 @@ internal sealed record LayerTransfer(Selection Source, Composition Target)
         catch (Exception error)
         {
             // 目录可能由多个工程共用，只撤回本次尚未交给 AE 的文件。
-            if (temporary != null) files.Add(temporary);
-            if (gradientPath != null) files.Insert(0, gradientPath);
             var remaining = new List<string>();
-            foreach (var path in files)
-                if (!TryDelete(path)) remaining.Add(path);
+            foreach (var path in files.Select(file => file.Path).Append(temporary).Append(gradientPath))
+                if (path != null && !TryDelete(path)) remaining.Add(path);
             // 任务列表展示最内层异常，清理结果与原始原因需在同一条消息中。
             if (remaining.Count > 0)
                 throw new IOException($"{error.Message} 以下文件未能清理，请检查 {string.Join("、", remaining)}");

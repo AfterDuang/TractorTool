@@ -1,7 +1,8 @@
 // AE 通过分层 PSD 读取完整的渐变色标。临时文档只含样式和占位像素。
-function exportGradients(expected, plans, path) {
+function exportGradients(expected, plans, path, fullCanvas) {
     checkDocument(expected);
     var source = app.activeDocument, file = new File(path), s = stringIDToTypeID;
+    var minX = 0, minY = 0, maxX = expected.width, maxY = expected.height;
     if (file.exists) throw Error("临时渐变文件已存在，请重新导入。");
 
     function gradient(plan) {
@@ -12,16 +13,25 @@ function exportGradients(expected, plans, path) {
             if (!found || found.name != entry.name) throw Error("渐变效果已变化，请重新读取所选图层。");
             effects.putObject(s(entry.name), found.type, found.fx);
         }
-        var bounds = desc.getObjectValue(s(desc.hasKey(s("boundsNoEffects")) ? "boundsNoEffects" : "bounds"));
+        var box = desc.getObjectValue(s(desc.hasKey(s("boundsNoEffects")) ? "boundsNoEffects" : "bounds"));
+        var bounds = {
+            left: box.getUnitDoubleValue(s("left")), top: box.getUnitDoubleValue(s("top")),
+            right: box.getUnitDoubleValue(s("right")), bottom: box.getUnitDoubleValue(s("bottom"))
+        };
+        // 同一份临时 PSD 容纳整批渐变。裁剪模式下不截断画布外的占位层。
+        if (!fullCanvas) {
+            minX = Math.min(minX, Math.floor(bounds.left));
+            minY = Math.min(minY, Math.floor(bounds.top));
+            maxX = Math.max(maxX, Math.ceil(bounds.right));
+            maxY = Math.max(maxY, Math.ceil(bounds.bottom));
+        }
         return { id: plan.id, effects: effects, bounds: bounds };
     }
 
     // “与图层对齐”依赖内容边界。按原图层的像素范围选区，不改用户的标尺单位。
     function selectBounds(bounds) {
-        var left = Math.max(0, bounds.getUnitDoubleValue(s("left")));
-        var top = Math.max(0, bounds.getUnitDoubleValue(s("top")));
-        var right = Math.min(expected.width, bounds.getUnitDoubleValue(s("right")));
-        var bottom = Math.min(expected.height, bounds.getUnitDoubleValue(s("bottom")));
+        var left = Math.max(minX, bounds.left) - minX, top = Math.max(minY, bounds.top) - minY;
+        var right = Math.min(maxX, bounds.right) - minX, bottom = Math.min(maxY, bounds.bottom) - minY;
         if (left >= right || top >= bottom) {
             temp.selection.selectAll();
             return;
@@ -48,7 +58,7 @@ function exportGradients(expected, plans, path) {
         }
         if (!styles.length) throw Error(lastError);
         app.displayDialogs = DialogModes.NO;
-        temp = app.documents.add(UnitValue(expected.width, "px"), UnitValue(expected.height, "px"), source.resolution, "TractorTool",
+        temp = app.documents.add(UnitValue(maxX - minX, "px"), UnitValue(maxY - minY, "px"), source.resolution, "TractorTool",
             NewDocumentMode.RGB, DocumentFill.TRANSPARENT, 1, BitsPerChannelType.EIGHT);
         if (temp.id == source.id || app.activeDocument.id != temp.id) throw Error("无法切换到临时渐变文档。");
 

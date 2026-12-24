@@ -41,18 +41,18 @@ internal sealed class AdobeSession(object photoshop)
         return result.Task;
     }
 
-    public Selection ReadSelection(bool splitGroups, bool editableStyles) =>
-        Execute<Selection>(Wrap(SelectionScript, $"readSelection({Json(splitGroups)},{Json(editableStyles)})"));
+    public Selection ReadSelection(bool splitGroups, bool editableStyles, bool fullCanvas) =>
+        Execute<Selection>(Wrap(SelectionScript, $"readSelection({Json(splitGroups)},{Json(editableStyles)},{Json(fullCanvas)})"));
 
     public Composition ReadTarget() => InAfterEffects<Composition>(TargetScript, "readTarget()", 15);
 
-    public bool ExportLayer(string snapshot, JsonElement route, string path) =>
-        Execute<bool>(Wrap(PngScript, $"exportLayer({snapshot},{Json(route)},{Json(path)})"));
+    public PngBounds ExportLayer(string snapshot, JsonElement route, string path, bool fullCanvas) =>
+        Execute<PngBounds>(Wrap(PngScript, $"exportLayer({snapshot},{Json(route)},{Json(path)},{Json(fullCanvas)})"));
 
-    public string ExportGradients(string snapshot, JsonElement[] gradients, string path) =>
-        Execute<string>(Wrap(GradientScript, $"exportGradients({snapshot},{Json(gradients)},{Json(path)})"));
+    public string ExportGradients(string snapshot, JsonElement[] gradients, string path, bool fullCanvas) =>
+        Execute<string>(Wrap(GradientScript, $"exportGradients({snapshot},{Json(gradients)},{Json(path)},{Json(fullCanvas)})"));
 
-    public ImportResult ImportLayers(Composition target, Selection source, List<string> files, string folderName,
+    public ImportResult ImportLayers(Composition target, Selection source, List<PngAsset> files, string folderName,
         string? gradientPath, string gradientError)
     {
         var tree = Json(new { source.Document.Width, source.Document.Height, source.Items, gradientError });

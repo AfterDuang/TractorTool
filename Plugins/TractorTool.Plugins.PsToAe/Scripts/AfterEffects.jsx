@@ -137,16 +137,16 @@ function placeLayers(target, tree, files, folderName, gradientPath, warnings) {
         // 回滚只能移除本次新建的文件夹，复用的文件夹不登记到 created。
         return own(root.items.addFolder(folderName));
     }
-    function importPng(path) {
-        var file = new File(path);
+    function importPng(asset) {
+        var file = new File(asset.path);
         if (!file.exists) throw Error("找不到刚导出的 PNG，请检查素材目录。");
         var options = new ImportOptions(file);
         options.sequence = false;
         options.importAs = ImportAsType.FOOTAGE;
         var footage = own(project.importFile(options));
         footage.parentFolder = folder;
-        if (footage.width != tree.width || footage.height != tree.height)
-            throw Error("素材尺寸与源画布不符，请检查 Photoshop 导出设置。");
+        if (footage.width != asset.bounds.width || footage.height != asset.bounds.height)
+            throw Error("素材尺寸与 Photoshop 导出尺寸不符，请检查“" + file.name + "”。");
         if (footage.mainSource.hasAlpha) footage.mainSource.alphaMode = AlphaMode.STRAIGHT;
         return footage;
     }
@@ -166,22 +166,25 @@ function placeLayers(target, tree, files, folderName, gradientPath, warnings) {
     function addLayers(container, nodes) {
         // AE 每次插入到最上方，每一级都从 PS 最底层开始。
         for (var i = nodes.length - 1; i >= 0; i--) {
-            var node = nodes[i], source;
+            var node = nodes[i], source, left = 0, top = 0;
             if (node.children) {
                 source = own(folder.items.addComp(node.name, tree.width, tree.height, 1, comp.duration, comp.frameRate));
                 addLayers(source, node.children);
             } else {
-                source = importPng(files[node.fileIndex]);
+                var asset = files[node.fileIndex];
+                source = importPng(asset);
+                left = asset.bounds.left;
+                top = asset.bounds.top;
             }
             var layer = own(createLayer(container, source, node));
             layer.name = node.name;
             layer.startTime = 0;
             layer.inPoint = 0;
             layer.outPoint = container.duration;
-            // PNG 和各级预合成均是 PS 全画布，以左上角对齐，不缩放。
-            var center = [tree.width / 2, tree.height / 2];
+            // 各级预合成共用 PS 画布坐标，只给 PNG 补裁剪偏移。奇数边长保留半像素。
+            var center = [source.width / 2, source.height / 2];
             layer.anchorPoint.setValue(center);
-            layer.position.setValue(center);
+            layer.position.setValue([left + center[0], top + center[1]]);
             if (node.styles) applyStyles(container, layer, node.styles, warnings);
             if (node.clipped) layer.preserveTransparency = true;
             layer.opacity.setValue(node.opacity);
