@@ -46,8 +46,12 @@ internal sealed class AdobeSession(object photoshop)
 
     public Composition ReadTarget() => InAfterEffects<Composition>(TargetScript, "readTarget()", 15);
 
-    public PngBounds ExportLayer(string snapshot, JsonElement route, string path, bool fullCanvas) =>
-        Execute<PngBounds>(Wrap(PngScript, $"exportLayer({snapshot},{Json(route)},{Json(path)},{Json(fullCanvas)})"));
+    public ExportedPng ExportLayer(string snapshot, JsonElement route, string path, bool fullCanvas, bool batch, int? copyId) =>
+        Execute<ExportedPng>(Wrap(PngScript,
+            $"exportLayer({snapshot},{Json(route)},{Json(path)},{Json(fullCanvas)},{Json(batch)},{Json(copyId)})"));
+
+    public void CloseExportBatch(string snapshot, int copyId, bool complete) =>
+        Execute<bool>(Wrap(PngScript, $"closeExportBatch({snapshot},{copyId},{Json(complete)})"));
 
     public string ExportGradients(string snapshot, JsonElement[] gradients, string path, bool fullCanvas) =>
         Execute<string>(Wrap(GradientScript, $"exportGradients({snapshot},{Json(gradients)},{Json(path)},{Json(fullCanvas)})"));

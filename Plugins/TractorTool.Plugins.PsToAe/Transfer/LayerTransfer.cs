@@ -11,6 +11,7 @@ internal sealed record SourceLayer(string Name, bool Visible, double Opacity, bo
 // Route 只由 PS 生成和解释。AE 通过 FileIndex 引用实际落盘的 PNG。
 internal sealed record PngExport(string Name, JsonElement Route);
 internal sealed record PngBounds(int Left, int Top, int Width, int Height);
+internal sealed record ExportedPng(PngBounds Bounds, int? CopyId);
 internal sealed record PngAsset(string Path, PngBounds Bounds);
 
 internal sealed record Selection(SourceDocument Document, SourceLayer[] Items, PngExport[] Files,
@@ -81,17 +82,26 @@ internal sealed record LayerTransfer(Selection Source, Composition Target, bool 
         Directory.CreateDirectory(OutputDirectory);
         try
         {
-            for (var i = 0; i < total; i++)
+            int? copyId = null;
+            try
             {
-                token.ThrowIfCancellationRequested();
-                var item = Source.Files[i];
-                report(new(pngPercent * i / total, $"正在从 PS 导出第 {i + 1} / {total} 张图片 · {item.Name}"));
-                temporary = Path.Combine(OutputDirectory, $"{Guid.NewGuid():N}.png");
-                var bounds = session.ExportLayer(snapshot, item.Route, temporary, FullCanvas);
-                if (bounds.Width <= 0 || bounds.Height <= 0 || new FileInfo(temporary).Length == 0)
-                    throw new InvalidDataException($"Photoshop 未能导出“{item.Name}”。");
-                files.Add(new(PublishPng(temporary, i + 1, item.Name, token), bounds));
-                temporary = null;
+                for (var i = 0; i < total; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var item = Source.Files[i];
+                    report(new(pngPercent * i / total, $"正在从 PS 导出第 {i + 1} / {total} 张图片 · {item.Name}"));
+                    temporary = Path.Combine(OutputDirectory, $"{Guid.NewGuid():N}.png");
+                    var png = session.ExportLayer(snapshot, item.Route, temporary, FullCanvas, total > 1, copyId);
+                    copyId ??= png.CopyId;
+                    if (png.Bounds.Width <= 0 || png.Bounds.Height <= 0 || new FileInfo(temporary).Length == 0)
+                        throw new InvalidDataException($"Photoshop 未能导出“{item.Name}”。");
+                    files.Add(new(PublishPng(temporary, i + 1, item.Name, token), png.Bounds));
+                    temporary = null;
+                }
+            }
+            finally
+            {
+                if (copyId is int id) session.CloseExportBatch(snapshot, id, files.Count == total);
             }
             var gradientError = "";
             if (gradientPath != null)

@@ -14,6 +14,7 @@
 
 | 阶段 | 记录 |
 | --- | --- |
+| PS图层导入AE | [E182 · 批量导出复用分层副本（2026-12-24）](#evidence-ps-to-ae-batch) |
 | PS图层导入AE | [E181 · 原画布与按图层裁剪（2026-12-24）](#evidence-ps-to-ae-layer-size) |
 | PS图层导入AE | [E179 · 多选导出时隔离副本选区（2026-12-24）](#evidence-ps-to-ae-multiselect) |
 | PS图层导入AE | [E178 · 选项对齐和插件图标（2026-12-24）](#evidence-ps-to-ae-options) |
@@ -218,6 +219,14 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 证据目录为 `artifacts/e119-video-icon`。首次构建因 Tee-Object 的相对日志路径随脚本 Push-Location 改变而未完成打包；改用绝对日志路径、另一个新输出目录后，Build-Plugin.ps1 引用 E117 发布 SDK 独立构建成功，build.log 记录 0 警告/0 错误。交付 `package/TractorTool.VideoExport-0.5.7.zip`；static-checks.json 核对 ZIP 11 文件、根清单、资源/许可、SHA256 和无共享 DLL 副本，380 个 SDK 原文件哈希未变。ZIP SHA256 为 `0C2BD634BF8DCF8F8AE6CFDA3A29C1174707C4A3501BE187B424C02B81B53036`。
 
 已查看 icon-preview.png 的浅深背景 24/32 像素素材，轮廓可辨且无裁切；未运行应用、检查程序、媒体处理或 UI 自动化，未安装更新/改用户数据/重建整包。真实导航与设置图标仍由用户确认；保留剪贴板插件和 IDE 并行修改。
+
+<a id="evidence-ps-to-ae-batch"></a>
+
+## E182 PS图层导入AE 批量导出复用分层副本（2026-12-24）
+
+0.1.10 将分层原稿复制从每张一次改为每批一次。多图在副本中建立[完整文档快照](https://helpx.adobe.com/in/photoshop/desktop/get-started/set-up-toolbars-panels/create-work-snapshots.html)，从第二张起恢复后再隔离图层，避免依赖用户的[显隐历史选项](https://helpx.adobe.com/photoshop/desktop/get-started/set-up-toolbars-panels/history-panel-overview.html)。裁剪模式仍逐张建立合并可见像素的副本。沿用逐张 COM 调用和取消边界，首张成功后由调用方按文档 ID 释放副本。复核后补充切换文档时的焦点恢复。调整图层处理不变。
+
+沿用 [E173](#evidence-ps-to-ae-styles) 的构建命令，SDK 使用 `artifacts/local-publish-20261224-214206-1b0e1c/distribution/layout/TractorTool-2.0.0-win-x64`。首次独立打包读取漏洞信息受限，出现 NU1900。联网重建后，`artifacts/ps-to-ae-0.1.10` 下 `debug-verified.log` 和 `release-verified.log` 均为 0 警告、0 错误。使用 `release/TractorTool.PsToAe-0.1.10.zip`，SHA256 为 `1A83E0477926EABE43E58EC08FF55E288B48AF0727C5AE07282CF3617E3B9F8E`。ZIP 11 项与发布输出逐项相符，11 个 JSX 内容与 DLL 嵌入资源一致，484 个 SDK 文件哈希未变。未启动宿主、检查程序或 Adobe，未测实际提速。
 
 <a id="evidence-ps-to-ae-layer-size"></a>
 

@@ -1,6 +1,46 @@
-function exportLayer(expected, route, path, fullCanvas) {
-    checkDocument(expected);
-    var source = app.activeDocument, copy = null, s = stringIDToTypeID, previous = app.displayDialogs;
+var exportStateName = "TractorTool Export";
+
+// 仅在批量导出的分层副本上创建快照。普通历史步数有限，且显隐变化不一定可撤销。
+function saveExportState() {
+    var c = charIDToTypeID, request = new ActionDescriptor();
+    var snapshot = new ActionReference(), current = new ActionReference();
+    snapshot.putClass(c("SnpS"));
+    request.putReference(c("null"), snapshot);
+    current.putProperty(c("HstS"), c("CrnH"));
+    request.putReference(c("From"), current);
+    request.putString(c("Nm  "), exportStateName);
+    request.putEnumerated(c("Usng"), c("HstS"), c("FllD"));
+    executeAction(c("Mk  "), request, DialogModes.NO);
+}
+
+function closeCopy(copy, restore) {
+    try {
+        if (app.activeDocument.id != copy.id) app.activeDocument = copy;
+        copy.close(SaveOptions.DONOTSAVECHANGES);
+    } finally {
+        if (restore && app.activeDocument.id != restore.id) app.activeDocument = restore;
+    }
+}
+
+function closeExportBatch(expected, copyId, complete) {
+    var source, copy;
+    for (var i = 0; i < app.documents.length; i++) {
+        var doc = app.documents[i];
+        if (doc.id == expected.documentId) source = doc;
+        else if (doc.id == copyId) copy = doc;
+    }
+    // 用户可能已切换或关闭文档。只关闭本批副本，不抢回其他文档的焦点。
+    var active = copy && app.activeDocument.id == copyId;
+    if (copy) closeCopy(copy, active ? source : app.activeDocument);
+    if (complete) {
+        if (!active) throw Error("Photoshop 导出副本已切换或关闭，请重新导入。");
+        checkDocument(expected);
+    }
+    return true;
+}
+
+function exportLayer(expected, route, path, fullCanvas, batch, copyId) {
+    var copy, s = stringIDToTypeID, previous = app.displayDialogs;
     var file = new File(path);
     if (file.exists) throw Error("临时 PNG 已存在，请重新导入。");
 
@@ -95,14 +135,11 @@ function exportLayer(expected, route, path, fullCanvas) {
             raster.saveAs(file, options, true, Extension.LOWERCASE);
             return { left: left - dx, top: top - dy, width: width, height: height };
         } finally {
-            raster.close(SaveOptions.DONOTSAVECHANGES);
+            closeCopy(raster, copy);
         }
     }
 
-    try {
-        app.displayDialogs = DialogModes.NO;
-        copy = source.duplicate("TractorTool", false);
-        if (copy.id == source.id || app.activeDocument.id != copy.id) throw Error("无法切换到 Photoshop 导出副本。");
+    function render() {
         var layer = copy;
         for (var level = 0; level < route.length; level++) layer = isolate(layer, route[level]);
 
@@ -112,12 +149,31 @@ function exportLayer(expected, route, path, fullCanvas) {
         if (!fullCanvas) return croppedPng(layer, options);
         copy.saveAs(file, options, true, Extension.LOWERCASE);
         return { left: 0, top: 0, width: expected.width, height: expected.height };
+    }
+
+    var source, result;
+    try {
+        app.displayDialogs = DialogModes.NO;
+        if (copyId === null) {
+            checkDocument(expected);
+            source = app.activeDocument;
+            copy = source.duplicate("TractorTool", false);
+            if (copy.id == source.id || app.activeDocument.id != copy.id) throw Error("无法切换到 Photoshop 导出副本。");
+            if (batch) saveExportState();
+        } else {
+            if (!app.documents.length || app.activeDocument.id != copyId || copyId == expected.documentId)
+                throw Error("Photoshop 导出副本已切换或关闭，请重新导入。");
+            copy = app.activeDocument;
+            copy.activeHistoryState = copy.historyStates.getByName(exportStateName);
+        }
+        result = { bounds: render(), copyId: batch ? copy.id : null };
+        return result;
     } finally {
+        // 单张或首张失败在本次脚本内收尾。交给调用方后，由批次 finally 统一关闭。
         try {
-            if (copy && copy.id != source.id) copy.close(SaveOptions.DONOTSAVECHANGES);
+            if (source && copy && copy.id != source.id && (!batch || !result)) closeCopy(copy, source);
         } finally {
             app.displayDialogs = previous;
-            if (app.activeDocument.id != source.id) app.activeDocument = source;
         }
     }
 }
