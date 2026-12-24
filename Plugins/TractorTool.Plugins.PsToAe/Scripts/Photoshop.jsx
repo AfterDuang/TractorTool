@@ -1,4 +1,4 @@
-function exportLayer(expected, route, path) {
+function exportLayer(expected, route, path, fullCanvas) {
     checkDocument(expected);
     var source = app.activeDocument, copy = null, s = stringIDToTypeID, previous = app.displayDialogs;
     var file = new File(path);
@@ -64,6 +64,41 @@ function exportLayer(expected, route, path) {
         return layer;
     }
 
+    function croppedPng(layer, options) {
+        function px(value) { return UnitValue(value, "px"); }
+
+        // 先容纳画布外的内容。向左、上扩展会改变副本原点，向右、下则不会。
+        var bounds = layer.bounds;
+        var dx = Math.max(0, -Math.floor(bounds[0].as("px")));
+        var dy = Math.max(0, -Math.floor(bounds[1].as("px")));
+        var right = Math.max(expected.width, Math.ceil(bounds[2].as("px")));
+        var bottom = Math.max(expected.height, Math.ceil(bounds[3].as("px")));
+        if (dx || dy)
+            copy.resizeCanvas(px(expected.width + dx), px(expected.height + dy), AnchorPosition.BOTTOMRIGHT);
+        if (right > expected.width || bottom > expected.height)
+            copy.resizeCanvas(px(right + dx), px(bottom + dy), AnchorPosition.TOPLEFT);
+
+        // 固定隔离后的可见像素，避免裁剪时蒙版、剪贴链和已渲染样式重新计算。
+        var raster = copy.duplicate("TractorTool PNG", true);
+        try {
+            bounds = raster.activeLayer.bounds;
+            var left = Math.floor(bounds[0].as("px")), top = Math.floor(bounds[1].as("px"));
+            var width = Math.ceil(bounds[2].as("px")) - left, height = Math.ceil(bounds[3].as("px")) - top;
+            // 组内完全透明的图层也占一个层位，保留最小透明素材。
+            if (width <= 0 || height <= 0) {
+                left = dx;
+                top = dy;
+                width = height = 1;
+            }
+            if (left || top || width != right + dx || height != bottom + dy)
+                raster.crop([px(left), px(top), px(left + width), px(top + height)]);
+            raster.saveAs(file, options, true, Extension.LOWERCASE);
+            return { left: left - dx, top: top - dy, width: width, height: height };
+        } finally {
+            raster.close(SaveOptions.DONOTSAVECHANGES);
+        }
+    }
+
     try {
         app.displayDialogs = DialogModes.NO;
         copy = source.duplicate("TractorTool", false);
@@ -74,8 +109,9 @@ function exportLayer(expected, route, path) {
         var options = new PNGSaveOptions();
         options.compression = 6;
         options.interlaced = false;
+        if (!fullCanvas) return croppedPng(layer, options);
         copy.saveAs(file, options, true, Extension.LOWERCASE);
-        return true;
+        return { left: 0, top: 0, width: expected.width, height: expected.height };
     } finally {
         try {
             if (copy && copy.id != source.id) copy.close(SaveOptions.DONOTSAVECHANGES);

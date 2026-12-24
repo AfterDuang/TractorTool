@@ -21,6 +21,7 @@ public sealed partial class TransferViewModel : ObservableObject
     [ObservableProperty] private string _styleWarning = "";
     [ObservableProperty] private bool _splitGroups = true;
     [ObservableProperty] private bool _editableStyles = true;
+    [ObservableProperty] private bool _fullCanvas = true;
     [ObservableProperty] private string _outputPath = "";
     [ObservableProperty] private string _status = "";
     [ObservableProperty] private bool _hasError;
@@ -43,6 +44,7 @@ public sealed partial class TransferViewModel : ObservableObject
 
     partial void OnSplitGroupsChanged(bool value) => InvalidatePreview();
     partial void OnEditableStylesChanged(bool value) => InvalidatePreview();
+    partial void OnFullCanvasChanged(bool value) => InvalidatePreview();
 
     private void InvalidatePreview()
     {
@@ -60,7 +62,7 @@ public sealed partial class TransferViewModel : ObservableObject
 
     private void ShowPreview(LayerTransfer transfer)
     {
-        var (source, target) = transfer;
+        var (source, target, _) = transfer;
         var doc = source.Document;
         var count = source.Items.Length;
         var names = source.Items.Take(6).Select(x => x.Children != null ? $"{x.Name}（组）" : x.Name);
@@ -96,7 +98,7 @@ public sealed partial class TransferViewModel : ObservableObject
         Status = "正在读取 Photoshop 选择和 AE 当前合成…";
         try
         {
-            var transfer = await LayerTransfer.InspectAsync(SplitGroups, EditableStyles, token);
+            var transfer = await LayerTransfer.InspectAsync(SplitGroups, EditableStyles, FullCanvas, token);
             token.ThrowIfCancellationRequested();
             ShowPreview(transfer);
             if (import) await ImportAsync(transfer, token);

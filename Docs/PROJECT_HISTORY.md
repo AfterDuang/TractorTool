@@ -14,6 +14,7 @@
 
 | 阶段 | 记录 |
 | --- | --- |
+| PS图层导入AE | [E181 · 原画布与按图层裁剪（2026-12-24）](#evidence-ps-to-ae-layer-size) |
 | PS图层导入AE | [E179 · 多选导出时隔离副本选区（2026-12-24）](#evidence-ps-to-ae-multiselect) |
 | PS图层导入AE | [E178 · 选项对齐和插件图标（2026-12-24）](#evidence-ps-to-ae-options) |
 | PS图层导入AE | [E177 · 导入方向与图标对齐（2026-12-24）](#evidence-ps-to-ae-direction) |
@@ -217,6 +218,16 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 证据目录为 `artifacts/e119-video-icon`。首次构建因 Tee-Object 的相对日志路径随脚本 Push-Location 改变而未完成打包；改用绝对日志路径、另一个新输出目录后，Build-Plugin.ps1 引用 E117 发布 SDK 独立构建成功，build.log 记录 0 警告/0 错误。交付 `package/TractorTool.VideoExport-0.5.7.zip`；static-checks.json 核对 ZIP 11 文件、根清单、资源/许可、SHA256 和无共享 DLL 副本，380 个 SDK 原文件哈希未变。ZIP SHA256 为 `0C2BD634BF8DCF8F8AE6CFDA3A29C1174707C4A3501BE187B424C02B81B53036`。
 
 已查看 icon-preview.png 的浅深背景 24/32 像素素材，轮廓可辨且无裁切；未运行应用、检查程序、媒体处理或 UI 自动化，未安装更新/改用户数据/重建整包。真实导航与设置图标仍由用户确认；保留剪贴板插件和 IDE 并行修改。
+
+<a id="evidence-ps-to-ae-layer-size"></a>
+
+## E181 PS图层导入AE 原画布与按图层裁剪（2026-12-24）
+
+0.1.9 新增默认勾选的“按原画布大小导出”。取消后，在隔离图层、处理样式和透明度之后扩展 PS 副本，用合并可见像素的临时副本裁去透明边。每张 PNG 的宽高和左上角随路径传给 AE，不写坐标文件。预合成仍用原画布，只有 PNG 按原始偏移定位。子代理复核指出临时渐变 PSD 会截断越界占位层，已在裁剪模式下按整批边界扩展并复核。
+
+沿用 [E173](#evidence-ps-to-ae-styles) 构建方式，输出在 `artifacts/ps-to-ae-0.1.9`。首次编译发现预览仍按两个字段解构传输记录，修正后 `debug-final.log`、`release-final.log` 均为 0 警告、0 错误。独立打包使用本地已发布的 2.0.0 布局目录作为 SDK，目录下 484 个文件哈希未变。ZIP 的 11 项与输出一致，11 个嵌入 JSX 与源码一致。`final/TractorTool.PsToAe-0.1.9.zip` SHA256 为 `FB899C213576E6831C52F91A39C331FBF7C8B455D114DF44603264B99DBD7D44`。
+
+用户反馈 0.1.9 测试未发现问题，未逐项说明覆盖范围。开发侧未启动宿主、离屏检查程序或 Adobe。此前脚本单层样本的坐标只用于 [A34 对照](Plugins/PsToAe.md#验收方法)，不计作本版实测。
 
 <a id="evidence-ps-to-ae-multiselect"></a>
 

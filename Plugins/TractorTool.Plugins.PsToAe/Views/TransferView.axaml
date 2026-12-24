@@ -73,19 +73,26 @@
         </Grid>
         <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
         <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" IsVisible="{Binding !IsBusy}">
-          <UniformGrid Columns="2" ColumnSpacing="16">
+          <UniformGrid Columns="3" ColumnSpacing="12">
             <CheckBox IsChecked="{Binding SplitGroups, Mode=TwoWay}" AutomationProperties.LabeledBy="{Binding #GroupsLabel}">
               <StackPanel Spacing="4">
                 <TextBlock x:Name="GroupsLabel" Text="保留组内图层" />
-                <TextBlock Classes="caption" Text="组和子组各创建一个预合成。" IsVisible="{Binding SplitGroups}" />
-                <TextBlock Classes="caption" Text="每个组导出为一张 PNG。" IsVisible="{Binding !SplitGroups}" />
+                <TextBlock Classes="caption" Text="组和子组转为预合成。" IsVisible="{Binding SplitGroups}" />
+                <TextBlock Classes="caption" Text="每组导出一张 PNG。" IsVisible="{Binding !SplitGroups}" />
               </StackPanel>
             </CheckBox>
             <CheckBox IsChecked="{Binding EditableStyles, Mode=TwoWay}" AutomationProperties.LabeledBy="{Binding #StylesLabel}">
               <StackPanel Spacing="4">
                 <TextBlock x:Name="StylesLabel" Text="保留可编辑样式" />
-                <TextBlock Classes="caption" Text="不支持的效果会跳过并提示。" IsVisible="{Binding EditableStyles}" />
-                <TextBlock Classes="caption" Text="样式直接渲染到 PNG 中。" IsVisible="{Binding !EditableStyles}" />
+                <TextBlock Classes="caption" Text="跳过不支持的样式并提示。" IsVisible="{Binding EditableStyles}" />
+                <TextBlock Classes="caption" Text="样式渲染到 PNG 中。" IsVisible="{Binding !EditableStyles}" />
+              </StackPanel>
+            </CheckBox>
+            <CheckBox IsChecked="{Binding FullCanvas, Mode=TwoWay}" AutomationProperties.LabeledBy="{Binding #CanvasLabel}">
+              <StackPanel Spacing="4">
+                <TextBlock x:Name="CanvasLabel" Text="按原画布大小导出" />
+                <TextBlock Classes="caption" Text="保留画布内的透明边。" IsVisible="{Binding FullCanvas}" />
+                <TextBlock Classes="caption" Text="按图层裁剪，位置不变。" IsVisible="{Binding !FullCanvas}" />
               </StackPanel>
             </CheckBox>
           </UniformGrid>
