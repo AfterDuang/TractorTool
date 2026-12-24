@@ -1,8 +1,10 @@
 # TractorTool 开发上下文
 
-更新日期：2026-12-13。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
+更新日期：2026-12-24。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
 
 ## 1. 当前工作
+
+**PS图层导入AE**　[0.1.8 开发包](DEVELOPMENT.md#development-artifacts) 已修正带样式图层多选导出时的副本选区，用户反馈测试未发现问题。“预览选择”只读，导入时重新读取两端。重点核对窄窗进度、长详情后的结果、同组多选、等高线、图案跳过、渐变色标和临时 PSD 清理。复杂剪贴沿用原规则，额外拆分由用户处理。AE 根级和 AEP 同级复用 `TractorTool`，不要移动旧版素材。
 
 **待用户验收**　[E170 宿主页头与主页](PROJECT_HISTORY.md#evidence-home-layout) 已统一四个宿主页面的页头与侧栏图标。主页卡片随插件管理操作更新，独立于管理页搜索。宿主与检查工程已编译，E169 的回归结果不覆盖本次调整。
 
@@ -34,6 +36,7 @@
 | 进程清理与回归 | [WindowsProcessSession](../TractorTool/Platform/WindowsProcessSession.cs)、[ProcessRunner](../TractorTool.Core/Processes/ProcessRunner.cs)、[ProcessChecks](../tests/TractorTool.Checks/ProcessChecks.cs) |
 | 独立打包 | [Build-Plugin](../scripts/Build-Plugin.ps1)、[Verify-PluginHost](../scripts/Verify-PluginHost.ps1)、[脚本边界](../scripts/README.md) |
 | AB 审片 | [源码入口](../Plugins/TractorTool.Plugins.MediaCompare/README.md)、[需求与验收](Plugins/MediaCompare.md)、[当前状态](DEVELOPMENT.md#media-compare) |
+| PS图层导入AE | [源码入口](../Plugins/TractorTool.Plugins.PsToAe/README.md)、[用法与验收](Plugins/PsToAe.md)、[当前状态](DEVELOPMENT.md#ps-to-ae) |
 | 发现、加载与发布 | [目录扫描](../TractorTool.Core/Plugins/PluginDiscovery.cs)、[文件准备](../TractorTool.Core/Plugins/PluginPreparation.cs)、[生命周期](../TractorTool.Core/Plugins/PluginHost.cs)、[启动协调](../TractorTool/Services/PluginStartup.cs)、[界面发布](../TractorTool/ViewModels/MainViewModel.cs) |
 | 兼容与引用 | [SDK 版本](../TractorTool.Core/Plugins/PluginManifest.cs)、[插件依赖引用](../TractorTool.Core/Plugins/PluginPackageReferences.cs)、[重启与复用检查](../tests/TractorTool.Checks/PackageChecks.References.cs) |
 | 日志与任务 | [写入与快照](../TractorTool.Core/Logging/AppLog.cs)、[任务状态](../TractorTool.Core/Tasks/BackgroundTaskService.cs)、[进度列表](../TractorTool/ViewModels/TasksViewModel.cs) |

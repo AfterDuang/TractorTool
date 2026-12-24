@@ -1,0 +1,143 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="using:TractorTool.UI.Controls" xmlns:vm="using:TractorTool.Plugins.PsToAe.ViewModels"
+             xmlns:conv="using:Avalonia.Data.Converters"
+             x:Class="TractorTool.Plugins.PsToAe.Views.TransferView" x:DataType="vm:TransferViewModel">
+  <UserControl.Styles>
+    <Style Selector="TextBlock.transferLine">
+      <Setter Property="TextWrapping" Value="NoWrap" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+      <Setter Property="ToolTip.Tip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
+    </Style>
+    <Style Selector="TextBlock.transferError">
+      <Setter Property="Foreground" Value="{DynamicResource AppLogErrorBrush}" />
+    </Style>
+    <Style Selector="StackPanel.actions">
+      <Setter Property="Grid.Row" Value="1" />
+      <Setter Property="Margin" Value="0,14,0,0" />
+      <Setter Property="Grid.ColumnSpan" Value="2" />
+    </Style>
+    <ContainerQuery Name="TransferContent" Query="min-width:900">
+      <Style Selector="StackPanel.actions">
+        <Setter Property="Grid.Row" Value="0" />
+        <Setter Property="Margin" Value="16,0,0,0" />
+        <Setter Property="Grid.Column" Value="1" />
+        <Setter Property="Grid.ColumnSpan" Value="1" />
+      </Style>
+    </ContainerQuery>
+  </UserControl.Styles>
+
+  <Grid RowDefinitions="Auto,*" RowSpacing="14" Container.Name="TransferContent" Container.Sizing="Width">
+    <Border Classes="card" Padding="18,16" Margin="0,0,8,0">
+      <StackPanel Spacing="14">
+        <Grid ColumnDefinitions="*,32,24,32,*" ColumnSpacing="12">
+          <StackPanel Spacing="3" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <TextBlock Classes="sectionTitle transferLine" TextAlignment="Right" Text="{Binding Preview?.SourceTitle, TargetNullValue=Photoshop}" />
+            <TextBlock Classes="caption transferLine" TextAlignment="Right" Text="{Binding Preview?.SourceDetails, TargetNullValue='在图层面板中选择图层或组'}" />
+          </StackPanel>
+          <Path Grid.Column="1" Height="32" VerticalAlignment="Center" Stretch="None"
+                Data="M2 9 Q0 8 2 7 L14 1.5 Q16 0.5 18 1.5 L30 7 Q32 8 30 9 L18 15 Q16 16 14 15 Z
+                      M2 15 L5 13.5 L14 18 Q16 19 18 18 L27 13.5 L30 15 Q32 16 30 17 L18 23 Q16 24 14 23 L2 17 Q0 16 2 15 Z
+                      M2 23 L5 21.5 L14 26 Q16 27 18 26 L27 21.5 L30 23 Q32 24 30 25 L18 31 Q16 32 14 31 L2 25 Q0 24 2 23 Z">
+            <Path.Fill>
+              <LinearGradientBrush StartPoint="0%,0%" EndPoint="70%,100%">
+                <GradientStop Offset="0" Color="#52CAFF" />
+                <GradientStop Offset="1" Color="#2175ED" />
+              </LinearGradientBrush>
+            </Path.Fill>
+          </Path>
+          <Path Grid.Column="2" Height="24" VerticalAlignment="Center" Stretch="None"
+                Stroke="{DynamicResource AppSecondaryTextBrush}" StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round"
+                Data="M3 12 H21 M14 5 L21 12 L14 19" />
+          <Path Grid.Column="3" Height="32" VerticalAlignment="Center" Stretch="None"
+                Data="F0 M6 3 H26 Q28 3 28 5 V6 H4 V5 Q4 3 6 3 Z
+                      M5 8 H27 Q31 8 31 12 V25 Q31 29 27 29 H5 Q1 29 1 25 V12 Q1 8 5 8 Z
+                      M13 14 Q13 13 14 13.5 L22 18 Q23 18.5 22 19 L14 23.5 Q13 24 13 23 Z">
+            <Path.Fill>
+              <LinearGradientBrush StartPoint="0%,0%" EndPoint="70%,100%">
+                <GradientStop Offset="0" Color="#C4A3FF" />
+                <GradientStop Offset="1" Color="#8255ED" />
+              </LinearGradientBrush>
+            </Path.Fill>
+          </Path>
+          <StackPanel Grid.Column="4" Spacing="3" HorizontalAlignment="Left" VerticalAlignment="Center">
+            <TextBlock Classes="sectionTitle transferLine" Text="{Binding Preview?.TargetTitle, TargetNullValue='After Effects'}" />
+            <TextBlock Classes="caption transferLine" Text="{Binding Preview?.TargetDetails, TargetNullValue='保存工程并选中目标合成'}" />
+          </StackPanel>
+        </Grid>
+
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12"
+              IsVisible="{Binding Preview, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <TextBlock Classes="muted" Text="上次读取" />
+          <TextBlock Grid.Column="1" Classes="transferLine" Text="{Binding Preview?.Names}" />
+          <TextBlock Grid.Column="2" Classes="muted" Text="{Binding Preview?.Summary}" />
+        </Grid>
+        <Border Height="1" Background="{DynamicResource AppBorderBrush}" />
+        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" IsVisible="{Binding !IsBusy}">
+          <UniformGrid Columns="2" ColumnSpacing="16">
+            <CheckBox IsChecked="{Binding SplitGroups, Mode=TwoWay}" AutomationProperties.LabeledBy="{Binding #GroupsLabel}">
+              <StackPanel Spacing="4">
+                <TextBlock x:Name="GroupsLabel" Text="保留组内图层" />
+                <TextBlock Classes="caption" Text="组和子组各创建一个预合成。" IsVisible="{Binding SplitGroups}" />
+                <TextBlock Classes="caption" Text="每个组导出为一张 PNG。" IsVisible="{Binding !SplitGroups}" />
+              </StackPanel>
+            </CheckBox>
+            <CheckBox IsChecked="{Binding EditableStyles, Mode=TwoWay}" AutomationProperties.LabeledBy="{Binding #StylesLabel}">
+              <StackPanel Spacing="4">
+                <TextBlock x:Name="StylesLabel" Text="保留可编辑样式" />
+                <TextBlock Classes="caption" Text="不支持的效果会跳过并提示。" IsVisible="{Binding EditableStyles}" />
+                <TextBlock Classes="caption" Text="样式直接渲染到 PNG 中。" IsVisible="{Binding !EditableStyles}" />
+              </StackPanel>
+            </CheckBox>
+          </UniformGrid>
+          <StackPanel Classes="actions" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" VerticalAlignment="Center">
+            <Button Content="预览选择" Command="{Binding InspectCommand}" Padding="14,7"
+                    ToolTip.Tip="读取 PS 选择和 AE 合成，不写入文件" />
+            <Button Classes="accent" Content="导入当前选择" Command="{Binding ImportCommand}" Padding="18,7" />
+          </StackPanel>
+        </Grid>
+        <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" RowSpacing="10" ColumnSpacing="20" IsVisible="{Binding IsBusy}">
+          <TextBlock Text="{Binding Status}" Classes="sectionTitle transferLine" VerticalAlignment="Center"
+                     AutomationProperties.LiveSetting="Polite" />
+          <Button Grid.Column="1" Grid.RowSpan="2" Content="取消操作" Command="{Binding CancelCommand}"
+                  IsVisible="{Binding CanCancel}" VerticalAlignment="Center" />
+          <ProgressBar Grid.Row="1" Height="6" Maximum="100" AutomationProperties.Name="操作进度"
+                       IsIndeterminate="{Binding Percent, Converter={x:Static ObjectConverters.IsNull}}"
+                       Value="{Binding Percent, Mode=OneWay, TargetNullValue=0}" />
+        </Grid>
+      </StackPanel>
+    </Border>
+
+    <ScrollViewer x:Name="Details" Grid.Row="1" Classes="pageScroll">
+      <StackPanel Classes="pageBody" Margin="0,0,8,16" Spacing="12">
+        <Grid x:Name="Result" ColumnDefinitions="Auto,*,Auto" IsVisible="{Binding !IsBusy}">
+          <ui:ToolIcon Kind="Warning" IsVisible="{Binding HasError}" Foreground="{DynamicResource AppLogErrorBrush}"
+                       FontSize="16" VerticalAlignment="Top" Margin="0,2,8,0" />
+          <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+            <TextBlock Classes="caption" IsVisible="{Binding Status, Converter={x:Static conv:StringConverters.IsNullOrEmpty}}"
+                       Text="预览不会写入文件。导入时重新读取选择，PNG 保存在 AE 工程旁的 TractorTool 文件夹。" />
+            <TextBlock Text="{Binding Status}" Classes.transferError="{Binding HasError}"
+                       IsVisible="{Binding Status, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"
+                       AutomationProperties.LiveSetting="Polite" />
+            <SelectableTextBlock Text="{Binding OutputPath}" TextWrapping="Wrap" Classes="caption"
+                       IsVisible="{Binding OutputPath, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+          <Button Grid.Column="2" Command="{Binding OpenOutputCommand}" Content="打开素材目录" Margin="12,0,0,0"
+                  IsVisible="{Binding OutputPath, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"
+                  ToolTip.Tip="请随工程保留 PNG，以免 AE 素材离线。" VerticalAlignment="Center" />
+        </Grid>
+        <TextBlock IsVisible="{Binding Preview?.DifferentSize, TargetNullValue=False}"
+                   Foreground="{DynamicResource AppLogWarningBrush}"
+                   Text="画布尺寸不同。图层按左上角对齐，保持原尺寸，超出合成的部分不可见。" />
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8"
+              IsVisible="{Binding StyleWarning, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}">
+          <ui:ToolIcon Kind="Warning" Foreground="{DynamicResource AppLogWarningBrush}" FontSize="16"
+                       VerticalAlignment="Top" Margin="0,2,0,0" />
+          <TextBlock Grid.Column="1" Text="{Binding StyleWarning}" AutomationProperties.LiveSetting="Polite" />
+        </Grid>
+        <Expander Header="样式与合成详情" IsVisible="{Binding Notes, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}">
+          <SelectableTextBlock Text="{Binding Notes}" TextWrapping="Wrap" />
+        </Expander>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

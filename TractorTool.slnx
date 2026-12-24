@@ -5,6 +5,7 @@
     <Project Path="Plugins/TractorTool.Plugins.SystemHud/TractorTool.Plugins.SystemHud.csproj" />
     <Project Path="Plugins/TractorTool.Plugins.FolderHistory/TractorTool.Plugins.FolderHistory.csproj" />
     <Project Path="Plugins/TractorTool.Plugins.MediaCompare/TractorTool.Plugins.MediaCompare.csproj" />
+    <Project Path="Plugins/TractorTool.Plugins.PsToAe/TractorTool.Plugins.PsToAe.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/AvaloniaExtensionFixture/AvaloniaExtensionFixture.csproj" />

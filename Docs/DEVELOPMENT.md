@@ -1,6 +1,6 @@
 # TractorTool 开发与验收
 
-更新日期：2026-12-13。本文是**唯一的当前实现和验收台账**。设计见 [架构](ARCHITECTURE.md)，简短交接见 [开发上下文](PROJECT_CONTEXT.md)，旧命令、实施过程与逐轮证据见 [项目历史](PROJECT_HISTORY.md)。
+更新日期：2026-12-24。本文是**唯一的当前实现和验收台账**。设计见 [架构](ARCHITECTURE.md)，简短交接见 [开发上下文](PROJECT_CONTEXT.md)，旧命令、实施过程与逐轮证据见 [项目历史](PROJECT_HISTORY.md)。
 
 入口：[当前实现](#current-status) · [开发操作](#workflow) · [本地产物](#local-artifacts) · [验收台账](#acceptance) · [下一步](#next)。
 
@@ -10,7 +10,7 @@
 
 **已发布基线：2.0.0 / `v2.0.0`。** Windows x64 宿主与插件分别定版，沿用 Avalonia 12.1.6；DLL、uv/Python、pnpm/Node、上游归档安装和插件历史版本清理已纳入该版。[正式版](https://github.com/AfterDuang/TractorTool/releases/tag/v2.0.0) 经标签门禁发布，范围见 [E162](PROJECT_HISTORY.md#evidence-release-200)，本地/远端回归及附件证据见 [E163](PROJECT_HISTORY.md#evidence-release-200-check-fix)。
 
-**当前开发在 `Dev`。** 本轮基于 `main / 31cb8a2`，包含 [E164 宿主修复](PROJECT_HISTORY.md#evidence-host-shutdown-validation-isolation) 和 [E165 检查夹具修正](PROJECT_HISTORY.md#evidence-ci-fixture-path-window)。[E166 外部依赖服务](PROJECT_HISTORY.md#evidence-package-service-roles)、[E167 插件管理、数据迁移和语言环境](PROJECT_HISTORY.md#evidence-host-service-roles) 和 [E168 加载、依赖与任务](PROJECT_HISTORY.md#evidence-startup-dependency-tasks) 已一并提交至 `Dev / bf65ce0`。产品版本、插件 SDK、业务插件清单及磁盘格式不变。具体分工见[源码入口](../README.md#阅读与修改入口)。
+**当前开发在 `Dev`。** 宿主重构基于 `main / 31cb8a2`，包含 [E164 宿主修复](PROJECT_HISTORY.md#evidence-host-shutdown-validation-isolation) 和 [E165 检查夹具修正](PROJECT_HISTORY.md#evidence-ci-fixture-path-window)。[E166 外部依赖服务](PROJECT_HISTORY.md#evidence-package-service-roles)、[E167 插件管理、数据迁移和语言环境](PROJECT_HISTORY.md#evidence-host-service-roles) 和 [E168 加载、依赖与任务](PROJECT_HISTORY.md#evidence-startup-dependency-tasks) 已一并提交至 `Dev / bf65ce0`。该轮保持产品版本、插件 SDK、业务插件清单及磁盘格式不变。具体分工见[源码入口](../README.md#阅读与修改入口)。
 
 **验证范围**　[本地隔离回归 E169](PROJECT_HISTORY.md#evidence-host-refactor-regression) 覆盖 `bf65ce0`。Core 459/459，发布宿主离屏集成 120/120，均无跳过。独立插件构建、安装及 ZIP 分发规则通过，235 个宿主文件哈希不变。用户反馈本机测试未发现问题，具体场景未逐项确认。此前的 [main 门禁](https://github.com/AfterDuang/TractorTool/actions/runs/48841367415) 仅覆盖 `31cb8a2`。
 
@@ -64,6 +64,14 @@
 两类语言环境共用确认、事务、租约、缓存维护和迁移保护，保留旧 Python 记录格式。新旧分类冲突、回退引用、最终路径重建与故障恢复统一由 A33 追踪。宿主管理/生命周期的既有隔离回归见 [E151](PROJECT_HISTORY.md#evidence-dependency-review-fixes) / [E152](PROJECT_HISTORY.md#evidence-host-review-fixes)，恢复交互见 [E153](PROJECT_HISTORY.md#evidence-plugin-recovery-guidance)。[E163](PROJECT_HISTORY.md#evidence-release-200-check-fix) 的本地和远端门禁只覆盖 2.0.0 发布基线；E164 的依赖重验与记录隔离已随 E165 隔离回归通过，真实场景仍待验收，状态见[本页开头](#current-status)。
 
 真实来源夹具及运行步骤：[DLL](../tests/NativeLibraryProbePlugin/README.md)、[Python](../tests/PythonEnvironmentProbePlugin/README.md)、[Node](../tests/NodeEnvironmentProbePlugin/README.md)，均不随正式分发；交付入口见[开发测试产物](#development-artifacts)。Python/Node 预期进程失败已获用户日志确认，重复准备、清缓存、迁移和重置仍需逐项验收。历史临时目录、受控 HTTP/安装夹具与离屏检查不能替代真实 Windows 证据。
+
+<a id="ps-to-ae"></a>
+
+### PS图层导入AE 开发版
+
+[0.1.8](Plugins/PsToAe.md) 通过 COM 与 BridgeTalk 读取 PS 选择和 AE 当前合成，按原坐标导入 PNG。“预览选择”只读，导入时重新读取两端状态。默认递归分层、重建可编辑样式，两项可分别关闭。启用可编辑样式时逐项迁移，无法迁移的效果从导出副本移除并提示。渐变叠加和渐变发光共用一份临时 PSD。组蒙版、复杂剪贴等仍可能需要一起渲染。AE 根级与 AEP 同级复用 `TractorTool` 文件夹，重名素材顺延。
+
+[E179](PROJECT_HISTORY.md#evidence-ps-to-ae-multiselect) 针对多选时 Photoshop 报“设置”不可用，在导出副本中按图层 ID 单选后再处理样式。已完成源码构建和发布 SDK 独立打包，用户反馈 0.1.8 测试未发现问题。A34 其余场景仍按实际覆盖记录。[E178](PROJECT_HISTORY.md#evidence-ps-to-ae-options) 的 28 组离屏证据对应 0.1.7。该插件未随 2.0.0 发布。
 
 <a id="media-compare"></a>
 
@@ -149,6 +157,7 @@ SDK 版本由根 global.json 与 CI 共用。ZIP 只解压到新目录，不覆�
 
 | 产物 | 用途与证据 |
 | --- | --- |
+| [PS图层导入AE 0.1.8](../artifacts/ps-to-ae-0.1.8/final/TractorTool.PsToAe-0.1.8.zip) | 独立插件 ZIP，[构建与复核记录](PROJECT_HISTORY.md#evidence-ps-to-ae-multiselect)，按 [A34 验收方法](Plugins/PsToAe.md#验收方法)使用工程副本 |
 | [Python 测试插件 1.1.0](../artifacts/environment-probes-20261128/python/Test.PythonEnvironmentProbe-1.1.0.zip) | 使用真实 idna 依赖处理用户输入，提供持续运行/失败场景及结果文件；[验收步骤](../tests/PythonEnvironmentProbePlugin/README.md)，不进入正式分发 |
 | [Node 测试插件 1.1.0](../artifacts/environment-probes-20261128/node/Test.NodeEnvironmentProbe-1.1.0.zip) | 使用真实 is-number 依赖处理用户输入，提供持续运行/失败场景及结果文件；[验收步骤](../tests/NodeEnvironmentProbePlugin/README.md)，不进入正式分发 |
 
@@ -214,7 +223,7 @@ E164 未改变插件接口，以上既有插件包仍可使用。历史版本清
 
 下表是整版产品验收，不以 M1 子项通过代替完整条目通过。无界面、真实 UI、媒体和硬件证据分别记录。
 
-**本轮验收范围**　E170 对应 A01。E166–E168 涉及 A02–A07、A21–A24、A30–A33。[E169](PROJECT_HISTORY.md#evidence-host-refactor-regression) 补充本地 Core、发布宿主离屏和分发规则检查。下表既有专项证据仍以各自记录的版本和场景为准。
+**本轮验收范围**　E171–E179 对应 A34，E170 对应 A01。E166–E168 涉及 A02–A07、A21–A24、A30–A33。[E169](PROJECT_HISTORY.md#evidence-host-refactor-regression) 补充本地 Core、发布宿主离屏和分发规则检查。下表既有专项证据仍以各自记录的版本和场景为准。
 
 **E62 用户本机测试反馈**：当轮列出的依赖安装、拒绝后重试、修复/清理、视频/GPU、插件升级及数据迁移已测试，暂未发现问题。未提供具体构建哈希、GPU 型号、逐帧/音画测量或故障注入明细，因此下表保留这些专项覆盖的缺口，不将用户反馈扩写成自动检查或全硬件矩阵通过。该反馈不覆盖 E104 后的新迁移/重置语义。未单列的媒体细项沿用各自状态，不重复要求常规使用回归。
 
@@ -253,6 +262,7 @@ E164 未改变插件接口，以上既有插件包仍可使用。历史版本清
 | A31 | uv / Python | 无全局 Python 前提下自动准备固定工具链，按锁安装并真实调用；拒绝/取消/断网重试、环境隔离、来源约束及清理正确 | 集成、真实网络/进程、UI | E148/E149 用户常规测试未发现问题；E151 输入/旧来源、共享确认取消及重试、租约和缓存隔离检查通过。真实工具链下载、断网/离线调用及可见确认流程仍待逐项确认。E164 单记录故障隔离已实现，健康环境可用，结构及迁移仍严格；对应检查已随 E165 隔离回归通过，真实场景仍待验收。 |
 | A32 | pnpm / Node | 无全局 Node 前提下自动准备固定工具链，按锁安装并真实调用；安装脚本/钩子不绕过策略，链接不越界，取消无残留进程 | 集成、真实网络/进程、UI | E150 用户常规反馈及 E151 隔离证据保留。E154 暴露 pnpm 正常项目登记 junction 被误拦截；E155 修复已构建并静态复核，pnpm 登记夹具已随 E163 通过。用户后续运行确认预期进程失败正确进入任务 Error；真实安装/取消、重复准备及清缓存待逐项验收。E164 单记录故障隔离已实现，坏环境原样保留；对应检查已随 E165 隔离回归通过，真实场景仍待验收。 |
 | A33 | 扩展数据与兼容 | uv/Node/DLL 分类及旧同名目录保护；多版本与回退引用、占用保护、缓存独立清理；新根重建验证后切换，失败/中断保留原数据；不修改插件代码和业务数据 | 集成、故障恢复、Windows UI | E151 分类/冲突、卸载分阶段中断、混合迁移重试及源/目标污染的隔离回归通过；含真实 AppLog 的失败启动日志与过期日志场景。E160 依赖移出前复查、来源快照及重置恢复用例已随 E163 通过。迁移重建使用安装夹具，真实语言环境迁移、磁盘断连及 Windows UI 专项未验，不标全项完成。E164 正常启动逐记录隔离，但迁移继续严格拒绝坏记录；对应检查已随 E165 隔离回归通过，真实场景仍待验收。 |
+| A34 | [PS图层导入AE](Plugins/PsToAe.md#验收方法) | 预览与重读、原位多选、嵌套组与显隐、剪贴、穿透背景、可编辑样式、重复导入、撤销、取消和工程重开 | Windows UI、真实 PS/AE | E179 修复多选导出后，用户反馈 0.1.8 测试未发现问题。尚未逐项确认两种点选顺序、实机缩放、图标与选项对齐、窄窗进度和结果、多层导出、同层投影和内阴影等可编辑样式、图案跳过、零填充、渐变和临时引用、目录复用及异常恢复 |
 
 
 ## 5. 验证与发布要求

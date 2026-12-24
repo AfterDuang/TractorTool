@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "TractorTool.PsToAe",
+  "name": "PS图层导入AE",
+  "version": "0.1.8",
+  "entryAssembly": "TractorTool.Plugins.PsToAe.dll",
+  "entryType": "TractorTool.Plugins.PsToAe.PsToAePlugin",
+  "apiVersion": "1.6",
+  "uiApiVersion": "1.2",
+  "avaloniaVersion": "12.1.6",
+  "supportedPlatforms": ["win-x64"],
+  "description": "将 Photoshop 选中的图层原位导入当前 AE 合成，按组创建嵌套预合成。",
+  "author": "TractorTool"
+}

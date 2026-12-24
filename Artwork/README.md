@@ -32,6 +32,8 @@
 
 AB 审片使用同一固定提交的 Microsoft [Fluent System Icons Image 彩色图标](https://github.com/microsoft/fluentui-system-icons/blob/883bef1e12d37343d0b2a64a1af43d0209de1128/assets/Image/SVG/ic_fluent_image_32_color.svg)，与视频导出的摄像机区分。原始 [SVG](fluent-image-32-color.svg) 用已有 Sharp 按 8 倍栅格化为透明 256×256 PNG，保留轮廓和配色；输出位于 `Plugins/TractorTool.Plugins.MediaCompare/Assets/icon.png`，MIT 许可随包附于 `Assets/LICENSE-FluentSystemIcons.txt`。SVG SHA256：`A508C2123DCBE8AE4622C5FA4D2C9F7C080916C39E4CC8672BE6F2E1FD4DAB16`；PNG SHA256：`60ECE4C6B6456F90A2FA923E8BBA8E723D134A1985A1F64FC5508270F474EDFB`。
 
+PS图层导入AE 使用同一固定提交的 [Design Ideas 32 彩色图标](fluent-design-ideas-32-color.svg)。使用 Sharp 以 576 DPI 导出透明 256×256 PNG，侧栏、主页和插件管理共用 `Plugins/TractorTool.Plugins.PsToAe/Assets/icon.png`。上游原图和随包许可见[插件声明](../Plugins/TractorTool.Plugins.PsToAe/NOTICE.md)。
+
 ## 应用图标生成记录
 
 生成提示词（内置工具，透明背景开启）：

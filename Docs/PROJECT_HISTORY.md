@@ -14,6 +14,15 @@
 
 | 阶段 | 记录 |
 | --- | --- |
+| PS图层导入AE | [E179 · 多选导出时隔离副本选区（2026-12-24）](#evidence-ps-to-ae-multiselect) |
+| PS图层导入AE | [E178 · 选项对齐和插件图标（2026-12-24）](#evidence-ps-to-ae-options) |
+| PS图层导入AE | [E177 · 导入方向与图标对齐（2026-12-24）](#evidence-ps-to-ae-direction) |
+| PS图层导入AE | [E176 · 窄窗进度与离屏布局检查（2026-12-24）](#evidence-ps-to-ae-layout) |
+| PS图层导入AE | [E175 · 选区预览与脚本精简（2026-12-24）](#evidence-ps-to-ae-workspace) |
+| PS图层导入AE | [E174 · 逐项迁移与样式提醒（2026-12-24）](#evidence-ps-to-ae-independent-styles) |
+| PS图层导入AE | [E173 · 单层与组的可编辑样式（2026-12-24）](#evidence-ps-to-ae-styles) |
+| PS图层导入AE | [E172 · 嵌套组与素材目录复用（2026-12-24）](#evidence-ps-to-ae-groups) |
+| PS 图层转 AE | [E171 · 独立插件与样式重建（2026-12-24）](#evidence-ps-to-ae) |
 | 宿主界面 | [E170 · 统一页头图标与主页卡片重排（2026-12-13）](#evidence-home-layout) |
 | 宿主隔离回归 | [E169 · Dev 宿主重构后的本地回归与用户反馈（2026-12-12）](#evidence-host-refactor-regression) |
 | 宿主加载与并发 | [E168 · 插件就绪、依赖来源与任务发布（2026-12-12）](#evidence-startup-dependency-tasks) |
@@ -208,6 +217,110 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 证据目录为 `artifacts/e119-video-icon`。首次构建因 Tee-Object 的相对日志路径随脚本 Push-Location 改变而未完成打包；改用绝对日志路径、另一个新输出目录后，Build-Plugin.ps1 引用 E117 发布 SDK 独立构建成功，build.log 记录 0 警告/0 错误。交付 `package/TractorTool.VideoExport-0.5.7.zip`；static-checks.json 核对 ZIP 11 文件、根清单、资源/许可、SHA256 和无共享 DLL 副本，380 个 SDK 原文件哈希未变。ZIP SHA256 为 `0C2BD634BF8DCF8F8AE6CFDA3A29C1174707C4A3501BE187B424C02B81B53036`。
 
 已查看 icon-preview.png 的浅深背景 24/32 像素素材，轮廓可辨且无裁切；未运行应用、检查程序、媒体处理或 UI 自动化，未安装更新/改用户数据/重建整包。真实导航与设置图标仍由用户确认；保留剪贴板插件和 IDE 并行修改。
+
+<a id="evidence-ps-to-ae-multiselect"></a>
+
+## E179 PS图层导入AE 多选导出时隔离副本选区（2026-12-24）
+
+0.1.7 的宿主日志中，两个图层各自单选可完成导入，5 次多选均在 PS 导出第一张 PNG 时报告“设置”不可用，尚未写入 AE。日志未定位到 JSX 行号。结合源码，优先排查副本继承多选后仍对多个图层执行单层操作的可能。
+
+0.1.8 在确认已切换到副本后，多选时先单选导出路径的首层，再处理显隐。关闭图层样式前按副本内的 ID 选择对应目标，覆盖祖先和合成时需忽略样式的子层。若回写样式失败，提示包含图层名和 PS 原因。未改样式支持范围、AE 写入和原稿检查。
+
+沿用 [E173](#evidence-ps-to-ae-styles) 的构建方式，证据在 `artifacts/ps-to-ae-0.1.8`。独立打包初次读取 NuGet 漏洞数据被拒绝，联网重新还原后，`debug-final.log` 和 `release-final.log` 均为 0 警告、0 错误。235 个隔离宿主文件哈希不变，ZIP 的 11 项与构建输出一致，11 个嵌入 JSX 与源码一致。`final/TractorTool.PsToAe-0.1.8.zip` SHA256 为 `16D2BF8C0E24E1AD947138CDD53B26E288C683B9767DC98F4E003AF94700A98C`。子代理静态复核通过，本次未启动宿主或连接 Adobe。用户随后反馈 0.1.8 测试未发现问题，未单独确认 [A34](Plugins/PsToAe.md#验收方法) 中两种点选顺序和逐图对比结果。
+
+<a id="evidence-ps-to-ae-options"></a>
+
+## E178 PS图层导入AE 选项对齐和插件图标（2026-12-24）
+
+0.1.7 将每项标题与说明放进同一个复选框，移除四处独立缩进，并以标题关联无障碍名称。插件入口改用与其他插件同源的 Fluent System Icons [Design Ideas](../Artwork/fluent-design-ideas-32-color.svg)，保留原配色和轮廓，替换包内 PNG 和许可。未改导入逻辑、页内方向图标或宿主。
+
+沿用 [E173](#evidence-ps-to-ae-styles) 的构建方式，证据目录为 `artifacts/ps-to-ae-0.1.7`。首次独立打包因 NuGet 漏洞数据访问受限出现 NU1900。联网重新还原后，`debug-final.log` 和 `release-verified.log` 均为 0 警告、0 错误。235 个隔离宿主文件哈希不变。ZIP 的 11 项与输出逐项一致，图标、许可、声明和 11 个嵌入 JSX 均与源码相符。`verified/TractorTool.PsToAe-0.1.7.zip` SHA256 为 `4E325D30488F4A541CB52C8E8A32BA50E47B6FCB78FB36B9A3491C64736BE860`。
+
+离屏加载与交付包哈希相同的 DLL，共 28 个页面场景。除 [E177](#evidence-ps-to-ae-direction) 已覆盖的布局外，检查勾选切换、说明更新、双向绑定、无障碍名称及标题和说明横坐标。按用户截图的窗口尺寸模拟选区预览，并用宿主 `ToolIcon` 对照深浅主题下的 28 DIP 图标。见 `proof/release.log` 和 `proof/release/` 中的 `reference-card.png`、`dark-icons.png`、`light-icons.png`。子代理复核通过，实际 Windows 窗口和 Adobe 联动待 [A34](DEVELOPMENT.md#acceptance)。
+
+<a id="evidence-ps-to-ae-direction"></a>
+
+## E177 PS图层导入AE 导入方向与图标对齐（2026-12-24）
+
+0.1.5 的两端信息各自靠左，窗口拉宽时箭头与源文档的间隔增大，看起来紧贴 AE。0.1.6 对照 Apple 的[布局](https://developer.apple.com/design/human-interface-guidelines/layout)和[图标](https://developer.apple.com/design/human-interface-guidelines/icons)指南，将图层、方向和合成绘为一组矢量图形，文字从两侧向外展开。首次离屏检查发现最小窗口下短工程名也会被截断，调整为首行显示合成名与工程名，次行显示应用和尺寸。插件导航图标、宿主及传输逻辑未变。
+
+沿用 [E173](#evidence-ps-to-ae-styles) 的构建方式，目录为 `artifacts/ps-to-ae-0.1.6`。首次独立打包因 NuGet 漏洞数据访问受限出现 NU1900，联网重新还原并打包后，`debug-final.log` 和 `release-verified.log` 均为 0 警告、0 错误。235 个隔离宿主文件前后哈希一致，包内 11 项与输出相符，11 个嵌入 JSX 与源码相符。`verified/TractorTool.PsToAe-0.1.6.zip` SHA256 为 `46358EBBD7B4C504785B121D2E2ADA905A8E7A042C6A0926791A2503FE035840`，与随包校验文件一致。
+
+用交付包同一 DLL 复跑 [E176](#evidence-ps-to-ae-layout) 离屏场景，增加仅左侧或仅右侧名称过长及 175% 缩放对照，共 25 组、32 张截图。检查图标中心线、箭头两边间隔差和相对卡片中心偏移均在 1 DIP 以内，短名称和尺寸信息完整。见 `proof/release.log` 和 `proof/release/*-header.png`。子代理复核了源码和截图。使用模拟数据，真实 Windows 窗口与 Adobe 联动仍待 [A34](DEVELOPMENT.md#acceptance)。
+
+<a id="evidence-ps-to-ae-layout"></a>
+
+## E176 PS图层导入AE 窄窗进度与离屏布局检查（2026-12-24）
+
+0.1.4 宽窗受正文宽度上限限制，窄窗导出仍保留禁用的选项和按钮。离屏模拟 720 × 540 窗口时，取消按钮起点在正文可视区下方。0.1.5 参考 Apple 的[布局](https://developer.apple.com/design/human-interface-guidelines/layout)和[进度指示](https://developer.apple.com/design/human-interface-guidelines/progress-indicators)指南，移除宽度上限。两端并排，正文不足 900 DIP 时按钮移到选项下方。运行时原位显示进度和可用的取消操作，详情独立滚动。导出期间翻到长详情末尾，初版完成后仍保留 411 DIP 偏移，修正为结果出现时回到顶部。未改 Adobe 脚本、传输策略或宿主。
+
+沿用 [E173](#evidence-ps-to-ae-styles) 的构建命令，证据目录为 `artifacts/ps-to-ae-0.1.5`。源码 Debug 和发布 SDK 独立 Release 均为 0 警告、0 错误，见 `debug-final.log` 和 `release-final.log`。235 个隔离宿主文件前后哈希一致。ZIP 的 11 项与输出逐项相符，DLL 内 11 个 JSX 与源码一致。`final/TractorTool.PsToAe-0.1.5.zip` SHA256 为 `6B19637724589CAFDC5A7C6B7F2EF962C428882E5EA7D14B7F69F427E83A91A0`，与随包校验文件一致。
+
+在 `proof` 下用 Avalonia Headless 和 Skia 加载独立包的插件 DLL，按宿主可用尺寸模拟页头和正文，使用模拟数据、深浅主题并关闭动效。22 组场景生成 25 张截图，覆盖 720 × 540、728 × 714、1561 × 741、100% 至 200% 五档缩放、长名称、预览、导出、写入 AE、取消、错误及结果。三组场景各连续调整宽度 16 次，检查操作可达性、重叠、横向溢出及预览保留。最小窗口中单条详情展开时导出无需滚动，长详情结束后偏移归零并显示素材目录入口。见 `before.log`、`transition.log`、`release.log` 和 `release/`。子代理复核源码及离屏证据。未安装插件或操作真实宿主、PS、AE，实机验收见 [A34](DEVELOPMENT.md#acceptance)。
+
+<a id="evidence-ps-to-ae-workspace"></a>
+
+## E175 PS图层导入AE 选区预览与脚本精简（2026-12-24）
+
+0.1.4 对照 Apple 的[布局](https://developer.apple.com/design/human-interface-guidelines/layout)、[按钮](https://developer.apple.com/design/human-interface-guidelines/buttons)和[反馈](https://developer.apple.com/design/human-interface-guidelines/feedback)指南重排插件页。原“检查连接”改为“预览选择”，展示文档、目标合成和尺寸差异。首条样式提醒放在导入操作之前。选项变化使未执行的预览失效。复核发现共享素材目录可能来自旧批次，现按本次交付状态显示入口。
+
+按操作装配脚本，选区规划只在单次读取内复用图层描述符和祖先路径。对比两版独立包中 DLL 的嵌入资源，逐张 PNG 导出的 JSX 源文件合计从 31,779 降至 6,540 字节，读取 AE 目标从 16,505 降至 1,392 字节。统计含 `Result.jsx`，不含脚本包装、调用实参、BridgeTalk 编码或实际耗时。发光颜色类型无法读取时单独停用该效果，PS 渐变导出失败时不向 AE 传递对应 PSD 路径。复杂剪贴沿用原处理方式。
+
+沿用 [E173](#evidence-ps-to-ae-styles) 的构建命令，输出改为 `artifacts/ps-to-ae-0.1.4/final`。源码 Debug 和隔离发布 SDK 独立 Release 均为 0 警告、0 错误，日志见 `debug-final.log` 和 `release-final.log`。235 个宿主文件前后哈希一致。ZIP 的 11 项与打包输出逐项一致，DLL 内 11 个 JSX 与源码逐项一致。`final/TractorTool.PsToAe-0.1.4.zip` SHA256 为 `2304D3DC9673CF61A050E7E0380C66E50A64EDACCA3F3E36274C51EEB968E28A`，与随包校验文件一致。子代理静态复核覆盖脚本依赖、选区规划、渐变和界面状态。未安装插件、启动检查程序或操作 Adobe，真实界面、联动和耗时待 [A34](DEVELOPMENT.md#acceptance) 验收。
+
+<a id="evidence-ps-to-ae-independent-styles"></a>
+
+## E174 PS图层导入AE 逐项迁移与样式提醒（2026-12-24）
+
+用户截图中，0.1.2 将“组 37 拷贝 2”的投影与内阴影标记为自定义等高线，并把整层交给 PS 合成。只读核对旧隔离样本 `artifacts/ps-ae-probe-jjkucphq/four.psd`，发现默认预设也可带 `$$$/Contours/Defaults/Linear=Linear` 和 `(0,0) → (255,255)` 曲线点。旧逻辑只要有曲线点就拒绝。样本不含截图中的目标层，未读取用户当前文档。
+
+0.1.3 按曲线点和预设名识别线性等高线，自定义曲线不再阻止重建样式。开启可编辑样式时，PS 在副本中移除待迁移和跳过的效果。AE 逐项写入，插件合并预览与运行时提醒。复核后修正同类实例选择、渐变按层传递及切换选项时的提醒保留。色标发光与渐变叠加共用临时 PSD。工程定位和临时引用的安全检查仍保留。
+
+沿用 [E173](#evidence-ps-to-ae-styles) 的构建命令，输出改为 `artifacts/ps-to-ae-0.1.3/final`。源码 Debug 和发布 SDK 独立 Release 均为 0 警告、0 错误。日志为 `debug-final.log` 和 `release-final.log`。235 个隔离宿主文件的前后哈希一致，ZIP 的 11 个文件逐项匹配输出，DLL 内 8 个 JSX 与源码一致。最终包 `final/TractorTool.PsToAe-0.1.3.zip` SHA256 为 `C395524C4557DB54B10E54E79E237EA22D3699910DAC60D27F827B7385483CD5`，与随包校验文件一致。未安装插件、运行检查程序或操作 Adobe，A34 保留真实联动验收。
+
+<a id="evidence-ps-to-ae-styles"></a>
+
+## E173 PS图层导入AE 单层与组的可编辑样式（2026-12-24）
+
+用户反馈单层样式随图合并。0.1.2 补充投影、内阴影、颜色叠加和纯色描边，连同原有四项样式按 [AE 属性名](https://ae-scripting.docsforadobe.dev/matchnames/layer/layerstyles/)重建。识别多实例列表中实际启用的效果，分开传递图层和填充不透明度。可单独关闭样式重建，检查连接后查看每层的处理计划。
+
+渐变叠加单独走分层 PSD。每批仅在系统临时目录生成一份，按图层 ID 关联，AE 替换为实际素材后移除临时项目。复核后补充失败回执与引用检查，通信超时或未能解除引用时保留并提示文件路径。依据 [Adobe 对渐变对齐的说明](https://helpx.adobe.com/ua/after-effects/desktop/work-with-layers/work-with-layer-blending-modes/blending-modes-layer-styles.html)，占位矩形采用原内容边界，取代最初的单像素占位。
+
+沿用 [E171](#evidence-ps-to-ae) 的工程变量和隔离宿主。执行 `dotnet build $project -c Debug -m:1 -nr:false -p:UseSharedCompilation=false` 与 `./scripts/Build-Plugin.ps1 -Project $project -HostSdkDir artifacts/ps-to-ae-0.1.0/host -Output artifacts/ps-to-ae-0.1.2/final`，两次均为 0 警告、0 错误。证据目录 `artifacts/ps-to-ae-0.1.2` 保存 `debug-final.log`、`release-final.log`、`host-before.txt` 与 `host-after.txt`，235 个隔离宿主文件哈希不变。早期 `release` 目录不含边界修正，使用 `final`。
+
+`final/TractorTool.PsToAe-0.1.2.zip` SHA256 为 `D4374243EA5B4E01DA38EAD514575A7CDF091D4026B55F48DFE6927127317400`，与随包校验文件一致。ZIP 的 11 项与输出逐文件匹配，DLL 内 8 个 JSX 与源码逐项匹配。未启动新插件、检查程序或 Adobe 软件。[E171](#evidence-ps-to-ae) 的旧样本不能证明本版样式、渐变或撤销结果，实测见 A34。
+
+<a id="evidence-ps-to-ae-groups"></a>
+
+## E172 PS图层导入AE 嵌套组与素材目录复用（2026-12-24）
+
+用户截图显示 0.1.0 每次导入都在 AE 和磁盘增加时间戳文件夹。0.1.1 沿用原 ID，更名“PS图层导入AE”。两端复用 `TractorTool`，PNG 在同目录临时写入后以不覆盖方式更名。回滚只登记新建项，旧素材和原批次文件夹保持原位。
+
+默认保留组内图层。PS 生成层级和图片导出计划，AE 逐级逆序插入，复用全画布原点和合成时长。简单剪贴按[保留底层透明度](https://helpx.adobe.com/ee/after-effects/desktop/work-with-transparency-and-compositing/work-with-track-mattes-and-traveling-mattes/track-mattes-and-traveling-mattes.html)处理，必要时用预合成隔离。复杂合成列在预览中。保留按整组渲染的选项。复核后补充穿透背景依赖传播、逐文件清理和底层脚本错误信息收敛。
+
+沿用 [E171](#evidence-ps-to-ae) 工程路径和隔离宿主 SDK，源码 Debug 构建后执行 `./scripts/Build-Plugin.ps1 -Project $project -HostSdkDir artifacts/ps-to-ae-0.1.0/host -Output artifacts/ps-to-ae-0.1.1/release`。Debug 与独立 Release 构建均为 0 警告、0 错误。证据目录 `artifacts/ps-to-ae-0.1.1` 保存 `debug.log`、`release.log` 和宿主打包前后清单，235 个文件哈希不变。
+
+`release/TractorTool.PsToAe-0.1.1.zip` SHA256 为 `19F71BA75E696F70E8A7689ED41F0DACAF050A682D36CD01E616464E27430BE9`，与校验文件一致。ZIP 的 11 个文件与打包输出逐项匹配，DLL 内 6 个 JSX 与源码逐项匹配。未运行新插件、自动检查或 Adobe 软件，实测留给用户，范围见 A34。
+
+<a id="evidence-ps-to-ae"></a>
+
+## E171 PS 图层转 AE 独立插件与样式重建（2026-12-24）
+
+基于 `Dev / 52d09a2` 新增 [TractorTool.PsToAe 0.1.0](Plugins/PsToAe.md)。插件从 PS 内存副本导出透明画布 PNG，经 BridgeTalk 原位写入已保存工程的活动合成。普通层独立放置，组内合并后放入预合成。外层四类样式通过参数传递，不生成中间 PSD。子代理复核后补充多版本 AE 识别、消息排队时限和图层样式菜单确认。发送后不能确定 AE 是否已引用文件时保留素材。
+
+**前期脚本实验。** PS 24.7 与 AE 23.5 的样本曾遇到直接调用子命令无法启用样式，改为先初始化图层样式菜单再创建和回读。外发光、内发光、斜面和浮雕、光泽组合修改参数后，透明与实色背景对照均无像素差异。无样式背景对照最大通道差为 1/255。原始对照见本地 `artifacts/ps-ae-probe-jjkucphq/direct/readback.txt` 和 `variation_results.txt`，只覆盖当时的脚本与样本。
+
+**插件构建。** 以下命令在仓库根目录执行。初次还原受网络限制出现 NU1900，正常联网还原后插件 Debug 和 Release 均为 0 警告、0 错误。发布隔离宿主时其 YamlDotNet 18.1.0 报 [NU1903](https://github.com/advisories/GHSA-r5w3-c3gf-w53h)，插件包不含该库。中途一次打包输出缺少 ZIP，改用新目录并单独保存构建日志，以 `release` 为准。
+
+```powershell
+$root = 'artifacts/ps-to-ae-0.1.0'
+$project = 'Plugins/TractorTool.Plugins.PsToAe/TractorTool.Plugins.PsToAe.csproj'
+dotnet build $project -c Debug -m:1 -nr:false -p:UseSharedCompilation=false
+./scripts/Publish-Host.ps1 -Output "$root/host"
+./scripts/Build-Plugin.ps1 -Project $project -HostSdkDir "$root/host" -Output "$root/release"
+```
+
+`release/TractorTool.PsToAe-0.1.0.zip` 的 SHA256 为 `33CAA6CD4CEFC647271F3274C08EDEBC36E743016987D770B165B05CE8757748`，与随包校验文件一致。共 11 个文件，核对了图标、许可、私有 MVVM 依赖及程序集中的 5 个 JSX 资源。235 个隔离宿主文件打包前后哈希一致。日志与清单为 `debug.log`、`publish.log`、`release.log`、`host-before.txt` 和 `host-after.txt`。未安装或执行新插件，真实调用与 UI 验收保留在 A34。
 
 <a id="evidence-home-layout"></a>
 
