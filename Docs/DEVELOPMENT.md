@@ -1,6 +1,6 @@
 # TractorTool 开发与验收
 
-更新日期：2026-12-25。本文是**唯一的当前实现和验收台账**。设计见 [架构](ARCHITECTURE.md)，简短交接见 [开发上下文](PROJECT_CONTEXT.md)，旧命令、实施过程与逐轮证据见 [项目历史](PROJECT_HISTORY.md)。
+更新日期：2026-12-26。本文是**唯一的当前实现和验收台账**。设计见 [架构](ARCHITECTURE.md)，简短交接见 [开发上下文](PROJECT_CONTEXT.md)，旧命令、实施过程与逐轮证据见 [项目历史](PROJECT_HISTORY.md)。
 
 入口：[当前实现](#current-status) · [开发操作](#workflow) · [本地产物](#local-artifacts) · [验收台账](#acceptance) · [下一步](#next)。
 
@@ -8,9 +8,13 @@
 
 ## 1. 当前状态
 
+**2.0.2 之后的插件备份与依赖管理**　[E188](PROJECT_HISTORY.md#evidence-snapshot-consent) 减少插件升级备份的重复校验，工具和 DLL 的最后一名申请者取消后撤回待确认弹窗。依赖卡片只显示一次当前错误，插件重试成功后清除旧提示。宿主、Core 检查和集成检查工程 Debug 编译通过，新增用例和实机操作待验收。
+
+**2.0.2 之后的环境校验优化**　[E187](PROJECT_HISTORY.md#evidence-environment-inventory) 基于 `main / cde72f6`。Python 和 Node 共用的文件复验移除重复路径扫描，限制并发读取数量。当轮宿主和 Core 检查工程编译通过，Core 隔离回归 461/461。用户反馈首次申请已明显加快，未计时。
+
 **宿主版本 2.0.2**　标签为 `v2.0.2`。随包的 [PS图层导入AE](Plugins/PsToAe.md) 从 0.1.8 更新至 0.1.13，支持按图层尺寸导出、批量复用文档副本，以及在 AE 中重建原生调整层、蒙版和混合模式。其他插件版本不变。发布准备见 [E186](PROJECT_HISTORY.md#evidence-release-202)，正式附件以 [GitHub Releases](https://github.com/AfterDuang/TractorTool/releases) 为准。
 
-**当前开发在 `Dev`。** 宿主重构基于 `main / 31cb8a2`，包含 [E164 宿主修复](PROJECT_HISTORY.md#evidence-host-shutdown-validation-isolation) 和 [E165 检查夹具修正](PROJECT_HISTORY.md#evidence-ci-fixture-path-window)。[E166 外部依赖服务](PROJECT_HISTORY.md#evidence-package-service-roles)、[E167 插件管理、数据迁移和语言环境](PROJECT_HISTORY.md#evidence-host-service-roles) 和 [E168 加载、依赖与任务](PROJECT_HISTORY.md#evidence-startup-dependency-tasks) 已一并提交至 `Dev / bf65ce0`。该轮保持产品版本、插件 SDK、业务插件清单及磁盘格式不变。具体分工见[源码入口](../README.md#阅读与修改入口)。
+**宿主重构基线**　基于 `main / 31cb8a2`，包含 [E164 宿主修复](PROJECT_HISTORY.md#evidence-host-shutdown-validation-isolation) 和 [E165 检查夹具修正](PROJECT_HISTORY.md#evidence-ci-fixture-path-window)。[E166 外部依赖服务](PROJECT_HISTORY.md#evidence-package-service-roles)、[E167 插件管理、数据迁移和语言环境](PROJECT_HISTORY.md#evidence-host-service-roles) 和 [E168 加载、依赖与任务](PROJECT_HISTORY.md#evidence-startup-dependency-tasks) 已一并提交至 `Dev / bf65ce0`。该轮保持产品版本、插件 SDK、业务插件清单及磁盘格式不变。具体分工见[源码入口](../README.md#阅读与修改入口)。
 
 **验证范围**　[本地隔离回归 E169](PROJECT_HISTORY.md#evidence-host-refactor-regression) 覆盖 `bf65ce0`。Core 459/459，发布宿主离屏集成 120/120，均无跳过。独立插件构建、安装及 ZIP 分发规则通过，235 个宿主文件哈希不变。用户反馈本机测试未发现问题，具体场景未逐项确认。此前的 [main 门禁](https://github.com/AfterDuang/TractorTool/actions/runs/48841367415) 仅覆盖 `31cb8a2`。
 

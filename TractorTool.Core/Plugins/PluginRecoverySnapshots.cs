@@ -30,7 +30,9 @@ internal static class PluginRecoverySnapshots
         var hadData = DataDirectories.Exists(data);
         PluginFiles.Delete(root, destination);
         if (hadData) PluginFiles.Copy(data, destination); else Directory.CreateDirectory(destination);
-        metadata.Save(new() { Id = item.Id, Version = item.ActiveVersion!, DataRoot = dataRoot, HadData = hadData, Digest = PluginFiles.Digest(destination) });
+        var digest = PluginFiles.Digest(destination);
+        if (hadData && PluginFiles.Digest(data) != digest) throw new IOException("插件数据备份校验失败。");
+        metadata.Save(new() { Id = item.Id, Version = item.ActiveVersion!, DataRoot = dataRoot, HadData = hadData, Digest = digest });
         return new(item.ActiveVersion!, token, dataRoot, hadData);
     }
 
@@ -57,17 +59,21 @@ internal static class PluginRecoverySnapshots
         var work = PluginFiles.Under(root, "restore");
         var displaced = PluginFiles.Under(root, "before-rollback");
         var journal = PluginFiles.Under(root, "restore-ready");
-        if (!File.Exists(journal))
+        var ready = File.Exists(journal);
+        if (!ready)
         {
             PluginFiles.Delete(root, work);
             PluginFiles.Copy(saved, work);
-            using var marker = new FileStream(journal, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            marker.Flush(true);
         }
-        if (PluginFiles.DirectoryPresent(work))
+        if (!ready || PluginFiles.DirectoryPresent(work))
         {
             if (PluginFiles.Digest(work) != snapshot.Digest)
                 throw new InvalidDataException("回退工作副本与恢复快照不一致，保留全部数据等待处理。");
+            if (!ready)
+            {
+                using var marker = new FileStream(journal, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                marker.Flush(true);
+            }
             beforeDataMove();
             if (PluginFiles.DirectoryPresent(data))
             {

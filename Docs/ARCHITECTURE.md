@@ -90,7 +90,7 @@ Contracts 不包含控件类型；Avalonia 页面契约只在 UI 工程。宿主
 | 操作 | 提交与恢复规则 |
 | --- | --- |
 | 安装/更新 | 暂存到 `.management/staging/<Token>`，不执行 DLL；校验路径、链接、体积、清单、共享副本及入口 PE，保存文件摘要。版本目录不可覆盖，更新须提高版本；下次启动复验摘要后移动目录并提交活动选择 |
-| 更新备份/回退 | 在旧进程退出、新版本加载前备份完整插件数据到 `<DataRoot>/Data/.plugin-backups/<Token>`；请求绑定原数据根。新版本失败保留旧代码与快照，安排下次启动回退；恢复前校验工作副本，持久化交换阶段，保留新版数据为 `before-rollback`。中断重试核对阶段与实际数据摘要，不能只凭目录消失判成功 |
+| 更新备份/回退 | 在旧进程退出、新版本加载前备份完整插件数据到 `<DataRoot>/Data/.plugin-backups/<Token>`。复制后在根目录比对源和副本的完整摘要，匹配后将副本摘要写入快照。请求绑定原数据根。新版本失败保留旧代码与快照，安排下次启动回退。工作副本通过快照校验后才写入 `restore-ready`，交换时保留新版数据为 `before-rollback`。中断重试核对阶段与实际数据摘要，不能只凭目录消失判成功 |
 | 启用/禁用 | 保存待生效目标，未执行时可反向取消；不因切页或隐藏即时停掉运行实例 |
 | 卸载 | 下次启动将代码移入 `.management/removed/<Token>` 后删除，保留数据和快照；墓碑防止旧目录被重新发现。删除失败可结束逻辑卸载，持久记录残留归属，稍后独立重试清理；原代码未移出时不能强行完成 |
 | 历史版本清理 | 预览受管理、无待处理请求/待确认加载/管理错误，且本次发现为唯一当前版本、状态为 Loaded 或 Disabled 的插件；确认精确版本列表后批量保存 `CleanHistory` 请求。重启先移入 `.management/removed/<Token>` 再删除，全部完成后解除旧 `Recovery`；失败保留请求，执行前可取消 |
@@ -178,7 +178,7 @@ Contracts 不包含控件类型；Avalonia 页面契约只在 UI 工程。宿主
 
 同一工具或 DLL 的当前声明决定可用的下载资料。GitHub 解析按包、来源、仓库、标签和附件区分，发起共享确认的请求固定本次安装来源，后续同包申请复用确认和安装。待激活或可回退版本只为清理保留引用，不参与下载或修复选择。旧版工具收据缺少完整定义时，允许用匹配的回退清单核对摘要和入口，核验成功后按原有机制将 schema 1 收据补全为 schema 2，供后续离线复用和清理。
 
-**申请事务**：`TryRequestAsync` → 校验声明/复用或查询 → 首次确认 → 下载校验 → 安全解压 → 按类型验证 → 写 receipt 并原子提交 → 校验已安装内容并返回租约。拒绝返回 null；旧 `AcquireAsync` 仅复用已装包，初始化不自动下载。并发同包请求合并确认/安装，调用方取消仅停止自己的等待，设置页取消才停止共享下载。
+**申请事务**：`TryRequestAsync` → 校验声明/复用或查询 → 首次确认 → 下载校验 → 安全解压 → 按类型验证 → 写 receipt 并原子提交 → 校验已安装内容并返回租约。拒绝返回 null。旧 `AcquireAsync` 仅复用已装包，初始化不自动下载。工具和 DLL 的同包申请共享确认与安装。最后一名等待者在确认前取消时撤回弹窗，重试独立确认。确认后调用方取消仅结束自己的等待，设置页可停止共享下载。
 
 GitHub 配方与实际 API 来源保存在同一不可变快照中；配方缓存复用、解析发布及确认后的安装登记都检查来源是否仍已配置，确认与安装使用同一份快照。移除来源阻止后续安装或修复，不取消已登记的安装事务，也不删除已装包；已装包通过完整校验后仍可离线复用，包括暂态读取失败后保留重验资格的包，不要求来源仍在列表中。移除插件引用不能绕过新安装的来源检查，旧收据保持兼容。
 
@@ -190,7 +190,7 @@ GitHub 配方与实际 API 来源保存在同一不可变快照中；配方缓�
 
 **引用与清理**：[依赖引用](../TractorTool.Core/Plugins/PluginPackageReferences.cs)从持久清单和管理日志重建，包括禁用/失败、待激活及可回退版本。管理提交与引用同步受锁保护；记录不可读或管理日志的活动版本未被发现时暂停清理，不能视为零引用。排队与实际移出目录前均检查引用、请求预留、安装事务和运行租约；最终复查与移动在同一服务锁内完成，递归删除在锁外进行。资格变化时拒绝清理并保留原安装状态；卸载只解除生效后的引用，不联动删除包。插件作用域限定可申请依赖，退出封闭新操作并取消/等待在途工作，插件清理完成后回收遗漏租约。
 
-Packages 将工具、Python、Node 重复报告的相同诊断行只显示一次，独立错误保留。去重只影响展示，不改变任何服务的清理资格。
+Packages 将工具、Python、Node 重复报告的相同诊断行只显示一次，独立错误保留。单张依赖卡片优先显示本次操作错误，避免与服务重复报错。该依赖的阶段或错误内容变化时，卡片改用服务的最新状态。仅刷新引用或占用信息时保留本地提示。展示逻辑不改变清理资格。
 
 **原生加载保护**：插件在第一次可能加载前调用 `RetainUntilProcessExit()`，包括可能部分成功后失败的调用。[NativePackageRetention](../TractorTool.Core/Packages/NativePackageRetention.cs) 按安装路径保存进程期占用，租约、插件作用域或服务 Dispose 均不解除；修复和删除同时检查普通租约与此占用。页面通过 `RetainedBy` 解释退出前不可维护的原因。插件负责原生句柄和搜索路径，不修改全局 PATH；框架不保证原生热卸载或同名 DLL 的进程内隔离。
 
@@ -374,6 +374,8 @@ CI 普通构建只读。标签流程校验版本、提交、干净状态及产�
 [Python 安装器](../TractorTool.Core/Packages/Python/PythonEnvironmentInstaller.cs)和 [Node 安装器](../TractorTool.Core/Packages/Node/NodeEnvironmentInstaller.cs) 先校验各自输入，再使用[共享安装流程](../TractorTool.Core/Packages/Environments/EnvironmentInstaller.cs) 登记新环境目录。语言安装器执行工具命令并复核锁文件，共享流程生成文件清单、核对归属记录，在提交前响应取消。准备失败只清理本次登记的未发布目录。开始保存新记录后，若无法确认是否已提交，保留文件交给恢复流程。旧环境只在新记录提交成功后清理。
 
 [环境存储](../TractorTool.Core/Packages/Environments/EnvironmentStorage.cs) 管理目录标记、安装记录和文件完整性。[单个环境迁移](../TractorTool.Core/Packages/Environments/ManagedEnvironmentMigration.cs) 在重建前核对已复制的内容，目标已就绪时先处理未完成的准备记录并重新核验。跨语言的清单与进度由[数据根迁移](../TractorTool.Core/Storage/LanguageEnvironmentDataMigration.cs)统一协调。
+
+每次发放 Python 或 Node 环境租约前，宿主都复验当前环境的完整文件清单。按目录枚举时拒绝链接和重解析点，打开文件前复查路径及其祖先。单次扫描最多并发读取 8 个文件，逐个计算 SHA256，最后按相对路径的序数排序。文件大小和修改时间相同也要校验内容。
 
 Python 当前支持 Windows x64，工具链由 [PythonEnvironmentDefinitions](../TractorTool.Core/Packages/Python/PythonEnvironmentDefinitions.cs) 固定：uv 官方 ZIP 经宿主 SHA256 校验，CPython 由该 uv 的上游下载清单与固定构建号准备。首次申请前确认，安装在私有目录，不依赖系统 Python、不注册解释器或修改全局 PATH。工具链版本及清单字段集中见[插件规范](PLUGIN_DEVELOPMENT.md#python-environments)。
 

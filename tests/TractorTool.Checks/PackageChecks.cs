@@ -126,6 +126,38 @@ internal static partial class PackageChecks
             Require(lease is not null && prompts == 1 && service.GetStatus(Key).Users.Single() == "Second");
             await Throws<InvalidOperationException>(() => service.RemoveAsync(Key));
         });
+        Test("last requester withdraws consent and a retry ignores the late answer", async path =>
+        {
+            using var http = Client(Archive());
+            var probe = new Probe();
+            await using var service = Create(path, http, probe);
+            using var cancel = new CancellationTokenSource();
+            var timeout = TimeSpan.FromSeconds(5);
+            var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var lateAnswer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var retryAnswer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var prompts = 0;
+            service.ConfirmInstallAsync = (_, token) =>
+            {
+                if (Interlocked.Increment(ref prompts) != 1) return retryAnswer.Task.WaitAsync(timeout);
+                entered.SetResult(token);
+                return lateAnswer.Task.WaitAsync(timeout);
+            };
+            var first = service.TryRequestAsync(Key, "First", cancel.Token);
+            var consent = await entered.Task.WaitAsync(timeout);
+            cancel.Cancel();
+            await Throws<OperationCanceledException>(() => first);
+            Require(consent.IsCancellationRequested, "The abandoned dialog must close.");
+
+            var retry = service.TryRequestAsync(Key, "Second");
+            var retired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.Changed += () => retired.TrySetResult();
+            lateAnswer.SetResult(true);
+            await retired.Task.WaitAsync(timeout);
+            var joining = service.TryRequestAsync(Key, "Third");
+            retryAnswer.SetResult(false);
+            Require(await retry is null && await joining is null && prompts == 2 && probe.Calls == 0);
+        });
         Test("declared or uncertain references prevent cleanup without a running lease", async path =>
         {
             using var http = Client(Archive()); await using var service = Create(path, http, new Probe());

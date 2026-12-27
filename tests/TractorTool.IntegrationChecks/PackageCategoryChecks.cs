@@ -4,6 +4,7 @@ using TractorTool.Contracts;
 using TractorTool.Contracts.Packages;
 using TractorTool.Core.Logging;
 using TractorTool.Core.Packages;
+using TractorTool.Core.Packages.Python;
 using TractorTool.Core.Processes;
 using TractorTool.ViewModels;
 
@@ -97,6 +98,75 @@ internal static class PackageCategoryChecks
                 if (cleanup is not null) pump(cleanup);
                 model.Dispose(); pump(service.DisposeAsync().AsTask()); pump(runner.DisposeAsync().AsTask());
             }
+        });
+
+        check("Environment retry shows a source error once and follows a plugin's next failure", () =>
+        {
+            var root = Path.Combine(output, "environment-card-" + Guid.NewGuid().ToString("N"));
+            var inputs = Directory.CreateDirectory(Path.Combine(root, "Python")).FullName;
+            string Input(string name, string text)
+            {
+                var path = Path.Combine(inputs, name);
+                File.WriteAllText(path, text);
+                return Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+            }
+            var definition = PythonEnvironmentDefinitions.Snapshot(new()
+            {
+                Id = "worker", PythonVersion = PythonEnvironmentDefinitions.SupportedPythonVersion,
+                ProjectSha256 = Input("pyproject.toml", "[project]\nname = \"fixture\"\nversion = \"1.0.0\""),
+                LockSha256 = Input("uv.lock", "version = 1\nrevision = 5"), Source = "https://unconfigured.invalid/simple/"
+            }, "Fixture.Python", "1.0.0", "Fixture", root, "win-x64");
+            using var http = new HttpClient();
+            var runner = new ProcessRunner("EnvironmentCard.Check", log, _ => throw new InvalidOperationException("Unexpected process"));
+            var service = new ExternalPackageService(Path.Combine(root, "Packages"), "win-x64", http, runner, log);
+            using var model = new ExternalToolsViewModel(service, _ => { }, log);
+            async Task RequestFailure()
+            {
+                try { using var lease = await service.Python.TryRequestAsync(definition, definition.PluginId); }
+                catch (InvalidOperationException) { return; }
+                throw new InvalidOperationException("The fixture must fail before download.");
+            }
+            try
+            {
+                model.ConnectConfirmation((_, _, _) => Task.FromResult(true));
+                pump(RequestFailure());
+                var card = model.EnvironmentCards.Single();
+                var error = service.Python.GetEnvironments().Single().Error;
+                Require(card.CanInstall && error.Contains("来源"));
+                pump(card.InstallCommand.ExecuteAsync(null));
+                Require(card.Error == error, "Settings and the service reported the same failure twice.");
+
+                service.Python.ConfirmInstallAsync = (_, _) => throw new InvalidOperationException("New failure");
+                pump(RequestFailure());
+                Require(card.Error == "New failure", "A new failure in the same phase must replace the previous error.");
+            }
+            finally { model.Dispose(); pump(service.DisposeAsync().AsTask()); pump(runner.DisposeAsync().AsTask()); }
+        });
+
+        check("Package card keeps a local failure across list refreshes and clears it on recovery", () =>
+        {
+            var root = Path.Combine(output, "package-card-" + Guid.NewGuid().ToString("N"));
+            WriteInstalled(root, Definition("Fixture.Tool", "Fixture", PackageKind.Tool));
+            using var http = new HttpClient();
+            var runner = new ProcessRunner("PackageCard.Check", log, _ => throw new InvalidOperationException("Unexpected process"));
+            var service = new ExternalPackageService(root, "win-x64", http, runner, log);
+            try
+            {
+                service.UpdateReferences(new([], true));
+                var ready = service.GetPackages().Single();
+                var card = new PackageCardViewModel(service, ready, CancellationToken.None,
+                    (_, _, _) => throw new InvalidOperationException("Local failure"));
+                pump(card.RemoveCommand.ExecuteAsync(null));
+                card.Refresh(service.GetPackages().Single());
+                Require(card.Error == "Local failure", "Refreshing an unchanged package must keep a local error.");
+                card.Refresh(ready with { Status = ready.Status with { Phase = PackagePhase.Failed, Error = "New failure" } });
+                Require(card.Error == "New failure");
+                pump(card.RemoveCommand.ExecuteAsync(null));
+                Require(card.Error == "Local failure", "A failed action must explain why cleanup could not continue.");
+                card.Refresh(ready);
+                Require(!card.HasError && card.Error == "", "Recovery must clear the previous action error.");
+            }
+            finally { pump(service.DisposeAsync().AsTask()); pump(runner.DisposeAsync().AsTask()); }
         });
 
         check("Package errors show shared reference failures once and preserve independent environment storage errors", () =>

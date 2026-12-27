@@ -356,24 +356,48 @@ internal partial class EnvironmentStorage<TDefinition, TPolicy>
 
     private static async Task<List<EnvironmentFile>> InventoryAsync(string root, CancellationToken token)
     {
-        List<EnvironmentFile> result = []; long bytes = 0;
-        async Task Visit(string directory)
+        List<EnvironmentFile> result = [];
+        long bytes = 0;
+        // Bound open files even on many-core hosts. Only the final manifest needs a stable order.
+        var options = new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = token };
+        await Parallel.ForEachAsync(EnumerateFiles(), options, async (path, cancellation) =>
         {
-            foreach (var path in Directory.EnumerateFileSystemEntries(directory).Order(StringComparer.Ordinal))
+            var relative = Path.GetRelativePath(root, path).Replace('\\', '/');
+            _ = PackageFiles.RelativeParts(relative);
+            // Recheck the actual path at open time, including ancestors that could have changed since enumeration.
+            PackageFiles.CheckPath(path);
+            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                bufferSize: 1, options: FileOptions.Asynchronous | FileOptions.SequentialScan);
+            var length = file.Length;
+            if (length > MaxBytes || Interlocked.Add(ref bytes, length) > MaxBytes)
+                throw new InvalidDataException("依赖环境大小超过限制。");
+            var hash = await SHA256.HashDataAsync(file, cancellation).ConfigureAwait(false);
+            lock (result) result.Add(new(relative, length, Convert.ToHexString(hash)));
+        }).ConfigureAwait(false);
+        result.Sort((a, b) => StringComparer.Ordinal.Compare(a.Path, b.Path));
+        return result;
+
+        IEnumerable<string> EnumerateFiles()
+        {
+            int count = 0;
+            var pending = new Stack<DirectoryInfo>();
+            pending.Push(new(root));
+            while (pending.TryPop(out var directory))
             {
-                token.ThrowIfCancellationRequested(); PackageFiles.CheckPath(path);
-                if (Directory.Exists(path)) { await Visit(path).ConfigureAwait(false); continue; }
-                var relative = Path.GetRelativePath(root, path).Replace('\\', '/');
-                if (relative == OwnerFile) continue;
-                _ = PackageFiles.SafePath(root, relative);
-                await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
-                bytes = checked(bytes + file.Length);
-                if (result.Count >= MaxFiles || bytes > MaxBytes) throw new InvalidDataException("依赖环境大小或文件数超过限制。");
-                result.Add(new(relative, file.Length, Convert.ToHexString(await SHA256.HashDataAsync(file, token).ConfigureAwait(false))));
+                token.ThrowIfCancellationRequested();
+                PackageFiles.CheckPath(directory.FullName);
+                foreach (var entry in directory.EnumerateFileSystemInfos())
+                {
+                    token.ThrowIfCancellationRequested();
+                    if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                        throw new InvalidDataException("依赖环境不接受链接或重解析点。");
+                    if (entry is DirectoryInfo child) { pending.Push(child); continue; }
+                    if (directory.FullName == root && entry.Name == OwnerFile) continue;
+                    if (++count > MaxFiles) throw new InvalidDataException("依赖环境文件数超过限制。");
+                    yield return entry.FullName;
+                }
             }
         }
-        await Visit(root).ConfigureAwait(false);
-        return result.OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
     }
 
     internal static void CleanGenerations(string directory, EnvironmentRecord current)

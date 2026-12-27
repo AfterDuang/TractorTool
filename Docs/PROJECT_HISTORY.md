@@ -14,6 +14,8 @@
 
 | 阶段 | 记录 |
 | --- | --- |
+| 宿主 | [E188 · 插件备份与依赖管理（2026-12-26）](#evidence-snapshot-consent) |
+| 外部依赖 | [E187 · Python 和 Node 环境复验性能（2026-12-26）](#evidence-environment-inventory) |
 | 正式发布 | [E186 · 2.0.2 版本准备（2026-12-25）](#evidence-release-202) |
 | PS图层导入AE | [E185 · AE 原生图层混合模式（2026-12-25）](#evidence-ps-to-ae-blends) |
 | PS图层导入AE | [E184 · 穿透子组与滤色分层（2026-12-25）](#evidence-ps-to-ae-pass-through) |
@@ -224,6 +226,33 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 证据目录为 `artifacts/e119-video-icon`。首次构建因 Tee-Object 的相对日志路径随脚本 Push-Location 改变而未完成打包；改用绝对日志路径、另一个新输出目录后，Build-Plugin.ps1 引用 E117 发布 SDK 独立构建成功，build.log 记录 0 警告/0 错误。交付 `package/TractorTool.VideoExport-0.5.7.zip`；static-checks.json 核对 ZIP 11 文件、根清单、资源/许可、SHA256 和无共享 DLL 副本，380 个 SDK 原文件哈希未变。ZIP SHA256 为 `0C2BD634BF8DCF8F8AE6CFDA3A29C1174707C4A3501BE187B424C02B81B53036`。
 
 已查看 icon-preview.png 的浅深背景 24/32 像素素材，轮廓可辨且无裁切；未运行应用、检查程序、媒体处理或 UI 自动化，未安装更新/改用户数据/重建整包。真实导航与设置图标仍由用户确认；保留剪贴板插件和 IDE 并行修改。
+
+<a id="evidence-snapshot-consent"></a>
+
+## E188 插件备份与依赖管理（2026-12-26）
+
+沿用 E187 工作区。插件数据复制取消逐层摘要计算，备份时源和副本各校验一次，回退时按原快照核验工作副本。保留原摘要格式和恢复标记。工具和 DLL 只在所有等待者退出时撤回待确认请求，迟到的答复不能触发新申请的下载。子代理静态复核后调整取消令牌释放时机。
+
+环境卡片不再拼接同一次失败的两份提示。环境和工具卡片在该依赖阶段或错误内容变化时清除旧操作错误。[集成用例](../tests/TractorTool.IntegrationChecks/PackageCategoryChecks.cs) 覆盖缺少来源时重试、同阶段错误更新、无关刷新和恢复就绪。
+
+宿主、`TractorTool.Checks` 和 `TractorTool.IntegrationChecks` 通过 `dotnet build --no-restore -m:1 -nr:false -p:UseSharedCompilation=false` 的 Debug 编译，均为 0 警告、0 错误。扩展嵌套文件与空目录回退夹具，补充确认撤回、立即重试和旧答复迟到的用例。未运行检查程序或真实窗口。
+
+<a id="evidence-environment-inventory"></a>
+
+## E187 Python 和 Node 环境复验性能（2026-12-26）
+
+基于 `main / cde72f6`。原有 [EnvironmentStorage](../TractorTool.Core/Packages/Environments/EnvironmentStorage.cs) 清点每个文件时，直接和通过 `SafePath` 两次检查其祖先。改为按目录枚举，打开文件前做一次完整路径检查，最多同时读 8 个文件，保留逐文件 SHA256、文件数和字节上限。仅在汇总时按相对路径排序，旧清单可直接使用。子代理复核后在进入每个目录前补充取消检查。
+
+隔离样本沿用检查工程的安装记录，在临时目录生成模拟文件。新旧版分别启动三个独立进程，计时从调用 `TryRequestAsync` 到取得该进程的首个环境租约。每种语言复用同一份样本，未清空操作系统文件缓存，不启动解释器。下表为首次申请中位数。
+
+| 样本 | 文件数 | 大小 | 2.0.2 | 优化后 |
+| --- | ---: | ---: | ---: | ---: |
+| Python | 3,427 | 93.6 MiB | 6.10 秒 | 1.29 秒 |
+| Node | 3,072 | 122.3 MiB | 5.80 秒 | 1.69 秒 |
+
+本机记录位于 `artifacts/e187-perf/`，取 `baseline.log`、`final.log` 各语言首条及 `first-lease.log` 的两组交替测量。此结果仅覆盖模拟环境，未测用户实际安装目录的冷读耗时。
+
+宿主 Debug、检查工程 Release 均以 `dotnet build --no-restore -m:1 -nr:false -p:UseSharedCompilation=false` 编译，均为 0 警告、0 错误。沙箱中 20 项创建 Windows 目录联接的夹具失败。改用沙箱外临时目录，最终 `dotnet artifacts/e187-perf/final/TractorTool.Checks.dll` 通过 461/461，见 `core-final-windows.log`。新增重复申请时拒绝同长度同修改时间的内容改写、拒绝嵌套目录链接的检查，并覆盖清单排序。未运行真实窗口或离屏集成。
 
 <a id="evidence-release-202"></a>
 

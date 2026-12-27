@@ -117,6 +117,34 @@ internal static class PythonEnvironmentChecks
             Require(service.GetEnvironments().Single().Phase == PackagePhase.Ready);
         });
 
+        foreach (var link in new[] { false, true })
+        Test("a second lease rejects " + (link ? "a nested directory link" : "a same-size, same-timestamp dependency edit"), async path =>
+        {
+            var fixture = WriteFixture(path);
+            using var http = new HttpClient(new NoNetwork());
+            await using var service = Create(fixture, http, new NoProcesses());
+            using (var lease = await service.TryRequestAsync(fixture.Definition, "Fixture.Plugin"))
+                Require(lease is not null);
+
+            var environment = Path.Combine(fixture.Generation!, "environment");
+            if (link)
+            {
+                // An empty target would leave the file inventory unchanged if followed or skipped.
+                var outside = Directory.CreateDirectory(Path.Combine(path, "outside"));
+                DirectoryLinkFixture.Create(Path.Combine(environment, "Scripts", "linked"), outside.FullName);
+            }
+            else
+            {
+                var dependency = Path.Combine(environment, "Scripts.pth");
+                var timestamp = File.GetLastWriteTimeUtc(dependency);
+                Write(dependency, "X" + File.ReadAllText(dependency)[1..]);
+                File.SetLastWriteTimeUtc(dependency, timestamp);
+            }
+            await Throws<InvalidDataException>(() => service.TryRequestAsync(fixture.Definition, "Fixture.Plugin"));
+            var failed = service.GetEnvironments().Single();
+            Require(failed.Phase == PackagePhase.Failed && failed.Users.Count == 0);
+        });
+
         foreach (var changed in new[] { false, true })
         Test("locked installed environment retries validation " + (changed ? "and still rejects changed bytes" : "without reinstalling"), async path =>
         {
@@ -466,8 +494,16 @@ internal static class PythonEnvironmentChecks
             Write(Path.Combine(generationPath, ".owner"), owner);
             const string payload = "Synthetic bytes. Never execute this file.";
             Write(Path.Combine(generationPath, "environment", "Scripts", "python.exe"), payload);
-            bytes = Encoding.UTF8.GetByteCount(payload);
-            var inventory = JsonSerializer.Serialize(new[] { new { Path = "environment/Scripts/python.exe", Length = bytes.Value, Sha256 = Digest(payload) } }, JsonOptions.Value);
+            const string dependency = "fixture";
+            Write(Path.Combine(generationPath, "environment", "Scripts.pth"), dependency);
+            // Ordinal manifest order differs from walking Scripts/ before its sibling Scripts.pth.
+            var files = new[]
+            {
+                new { Path = "environment/Scripts.pth", Length = Encoding.UTF8.GetByteCount(dependency), Sha256 = Digest(dependency) },
+                new { Path = "environment/Scripts/python.exe", Length = Encoding.UTF8.GetByteCount(payload), Sha256 = Digest(payload) }
+            };
+            bytes = files.Sum(file => file.Length);
+            var inventory = JsonSerializer.Serialize(files, JsonOptions.Value);
             Write(Path.Combine(identity, generation + ".files.json"), inventory);
             hash = Digest(inventory); generationHashes[generation] = hash;
         }

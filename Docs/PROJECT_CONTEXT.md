@@ -1,8 +1,10 @@
 # TractorTool 开发上下文
 
-更新日期：2026-12-25。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
+更新日期：2026-12-26。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
 
 ## 1. 当前工作
+
+**宿主**　[E188](PROJECT_HISTORY.md#evidence-snapshot-consent) 核对升级回退后的嵌套文件与空目录、取消申请后立即重试的安装确认，以及插件重试成功后设置页的错误提示是否消失。[E187](PROJECT_HISTORY.md#evidence-environment-inventory) 的 Python / Node 环境复验优化已有用户正向反馈。
 
 **PS图层导入AE**　0.1.10 批量复用副本已提交至 `Dev / 7f03e12`。[0.1.13 开发包](DEVELOPMENT.md#development-artifacts) 支持 [14 类原生调整层](Plugins/PsToAe.md#原生调整层)和 [图层混合模式](Plugins/PsToAe.md#图层混合模式)。除“正常”外的 26 种混合模式已在 AE 中回读，低填充颜色加深有色差。穿透组外层显示正常，需进入预合成核对内部模式。真实组仅核对了只读计划。A34 重点复核真实工程的调色与蒙版、渐变共存、撤销和重开，另测大型 PSB 性能与取消清理。AE 根级与 AEP 同级复用 `TractorTool`，不要移动旧版素材。
 

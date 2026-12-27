@@ -54,7 +54,7 @@ public sealed class EnvironmentCardViewModel : ObservableObject
         PackagePhase.Failed => "准备失败",
         _ => "尚未准备"
     };
-    public string Error => string.Join("\n", new[] { _item.Error, _actionError }.Where(p => p.Length != 0));
+    public string Error => _actionError.Length != 0 ? _actionError : _item.Error;
     public bool HasError => Error.Length != 0;
     public bool IsInstalled => _item.InstalledBytes is not null;
     public bool IsBusy => _item.CanCancel || _acting;
@@ -76,7 +76,13 @@ public sealed class EnvironmentCardViewModel : ObservableObject
         CancelCommand = new RelayCommand(() => _cancel(Identity), () => CanCancel);
     }
 
-    internal void Refresh(EnvironmentCardSnapshot item) { _item = item; Notify(); }
+    internal void Refresh(EnvironmentCardSnapshot item)
+    {
+        // A plugin can retry outside this card. Unrelated list refreshes must keep local failures.
+        if (item.Phase != _item.Phase || item.Error != _item.Error) _actionError = "";
+        _item = item;
+        Notify();
+    }
     public void MarkUnavailable() { _available = false; Notify(); }
     // Batch cleanup reuses the exact confirmed card; the service rechecks references and leases atomically.
     internal Task RemoveAsync() => _remove(Identity);

@@ -371,7 +371,12 @@ public sealed class PackageCardViewModel : ObservableObject
         catch (Exception ex) { _operationError = ex.Message; }
         finally { _operating = false; RefreshStopped(); }
     }
-    public void Refresh(PackageListItem item) { _item = item; RefreshStopped(); }
+    public void Refresh(PackageListItem item)
+    {
+        if (item.Status.Phase != _item.Status.Phase || item.Status.Error != _item.Status.Error) _operationError = "";
+        _item = item;
+        RefreshStopped();
+    }
     public void MarkUnavailable() => Refresh(_item with { IsInstalled = false, CanInstall = false, CanRemove = false,
         Status = _item.Status with { Phase = PackagePhase.Missing, CanCancel = false, InstalledBytes = null, Error = "当前目录已不包含此包，请返回列表。" } });
     public void RefreshStopped()

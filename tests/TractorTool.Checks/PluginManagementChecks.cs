@@ -1098,17 +1098,22 @@ internal static class PluginManagementChecks
         {
             var paths = Paths(); using var manager = new PluginManager(paths, compatibility); Install(manager, paths);
             var data = paths.GetPluginDataDirectory("Checks.Management"); Directory.CreateDirectory(data);
-            var config = Path.Combine(data, "preferences.json"); File.WriteAllText(config, "before request");
+            var relative = Path.Combine("profiles", "default", "preferences.json");
+            var config = Path.Combine(data, relative);
+            var empty = Path.Combine(data, "profiles", "default", "empty");
+            Directory.CreateDirectory(empty);
+            File.WriteAllText(config, "before request");
             Assert(manager.QueueInstall(Zip(paths, Manifest("2.0.0")), []) is null);
             File.WriteAllText(config, "last old-version save");
             manager.ApplyPending(); File.WriteAllText(config, "new-version format");
+            Directory.Delete(empty);
             var recovery = manager.Snapshot.Single().Recovery!;
             manager.RecordLoadResults([new PluginRecord("fixture", Manifest("2.0.0"), PluginState.Failed, "Injected outcome")]);
             Assert(manager.Snapshot.Single().Error.Length != 0);
             Assert(manager.QueueChange("Checks.Management", PluginChangeKind.Rollback, []) is null); manager.ApplyPending();
             Assert(manager.Snapshot.Single() is { ActiveVersion: "1.0.0", Enabled: true, AwaitingLoad: true });
-            Assert(File.ReadAllText(config) == "last old-version save");
-            Assert(File.ReadAllText(Path.Combine(paths.DataRoot, "Data", ".plugin-backups", recovery.Token, "before-rollback", "preferences.json")) == "new-version format");
+            Assert(File.ReadAllText(config) == "last old-version save" && Directory.Exists(empty));
+            Assert(File.ReadAllText(Path.Combine(paths.DataRoot, "Data", ".plugin-backups", recovery.Token, "before-rollback", relative)) == "new-version format");
         });
         check("Management rollback keeps a disabled plugin disabled after an update", () =>
         {

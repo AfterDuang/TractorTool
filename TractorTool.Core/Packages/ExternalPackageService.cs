@@ -431,6 +431,7 @@ public sealed partial class ExternalPackageService : IAsyncDisposable
         public bool Requested;
         public int Requests;
         public Task<bool>? Preparation;
+        public CancellationTokenSource? Confirmation;
     }
 
     private sealed class Lease(string directory, IReadOnlyDictionary<string, string> tools,

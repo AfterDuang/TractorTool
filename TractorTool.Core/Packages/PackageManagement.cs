@@ -142,12 +142,30 @@ public sealed partial class ExternalPackageService
             if (!accepted) return null;
             return await AcquireAsync(package, owner, token, supportsNativeLibraries).ConfigureAwait(false);
         }
-        finally { lock (_gate) e.Requests--; Notify(); }
+        finally
+        {
+            CancellationTokenSource? abandoned = null;
+            lock (_gate)
+            {
+                if (--e.Requests == 0 && e.Confirmation is not null)
+                {
+                    // A retry must get its own prompt even while the old dialog is closing.
+                    abandoned = e.Confirmation;
+                    e.Preparation = null;
+                    e.Confirmation = null;
+                }
+            }
+            Notify();
+            if (abandoned is not null)
+                using (abandoned) await abandoned.CancelAsync().ConfigureAwait(false);
+        }
     }
     private Task<bool> StartPreparation(Entry e, string owner, InstallSource? source)
     {
         if (source is not null) e.CacheSource(source);
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var confirmation = e.Confirmation = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
+        var consentToken = confirmation.Token;
         _operations.Add(completion.Task);
         _ = Task.Run(async () =>
         {
@@ -157,11 +175,13 @@ public sealed partial class ExternalPackageService
             {
                 if (source is null) throw new NotSupportedException("可信安装源暂未提供此包版本。");
                 var confirm = ConfirmInstallAsync ?? throw new InvalidOperationException("宿主暂时无法确认依赖安装。");
-                if (!await confirm(new(source.Definition, owner, e.HasFiles), _stopping.Token).ConfigureAwait(false))
+                if (!await confirm(new(source.Definition, owner, e.HasFiles), consentToken).ConfigureAwait(false))
                     return;
-                _stopping.Token.ThrowIfCancellationRequested();
-                // Every requester may have left while the confirmation dialog was visible.
-                lock (_gate) if (e.Requests == 0) throw new OperationCanceledException("依赖申请已取消。");
+                lock (_gate)
+                {
+                    if (e.Preparation != completion.Task) return;
+                    e.Confirmation = null; // Accepted downloads have their own cancellation lifetime.
+                }
                 await InstallAsync(e.Definition.Package, _stopping.Token, repair: true, source).ConfigureAwait(false);
                 accepted = true;
             }
@@ -170,7 +190,13 @@ public sealed partial class ExternalPackageService
             {
                 lock (_gate)
                 {
-                    e.Preparation = null; _operations.Remove(completion.Task);
+                    if (e.Preparation == completion.Task)
+                    {
+                        e.Preparation = null;
+                        e.Confirmation = null;
+                        confirmation.Dispose();
+                    }
+                    _operations.Remove(completion.Task);
                     if (failure is OperationCanceledException canceled) completion.TrySetCanceled(canceled.CancellationToken);
                     else if (failure is not null) completion.TrySetException(failure);
                     else completion.TrySetResult(accepted);

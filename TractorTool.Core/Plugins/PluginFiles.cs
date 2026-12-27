@@ -142,12 +142,9 @@ internal static class PluginFiles
             Copy(directory, Under(destination, Path.GetFileName(directory)));
         foreach (var path in Directory.EnumerateFiles(source))
         {
-            Under(source, Path.GetFileName(path));
-            var target = Under(destination, Path.GetRelativePath(source, path));
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(path, target, false);
+            var name = Path.GetFileName(path);
+            File.Copy(Under(source, name), Under(destination, name), overwrite: false);
         }
-        if (Digest(source) != Digest(destination)) throw new IOException("插件数据备份校验失败。");
     }
 
     internal static bool PathPresent(string path)
