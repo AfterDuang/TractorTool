@@ -2,22 +2,12 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "TractorTool：本地发布",
+            "label": "TractorTool：发布软件",
             "detail": "选择 ZIP 或 ZIP＋安装包，自动创建新目录并校验产物。",
             "type": "process",
             "command": "pwsh",
-            "args": [
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "$ErrorActionPreference = 'Stop'\n$publishRun = Join-Path (Get-Location) ('artifacts/local-publish-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6))\n$publishOptions = @{ Output = (Join-Path $publishRun 'distribution') }\nif ($env:TRACTORTOOL_PUBLISH_KIND -eq 'installer') {\n    $publishOptions.CompilerPath = & ./scripts/Get-InnoCompiler.ps1 -Output (Join-Path $publishRun 'inno')\n}\n& ./scripts/Build-Distribution.ps1 @publishOptions"
-            ],
-            "options": {
-                "cwd": "${workspaceFolder}",
-                "env": {
-                    "TRACTORTOOL_PUBLISH_KIND": "${input:publishKind}"
-                }
-            },
+            "args": ["-NoProfile", "-NonInteractive", "-File", "./scripts/Build-Distribution.ps1", "-Kind", "${input:publishKind}"],
+            "options": { "cwd": "${workspaceFolder}" },
             "presentation": {
                 "reveal": "always",
                 "panel": "dedicated",
@@ -27,6 +17,22 @@
             "runOptions": {
                 "instanceLimit": 1,
                 "reevaluateOnRerun": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "TractorTool：发布单个插件",
+            "detail": "在终端选择插件，使用当前宿主 SDK 生成独立 ZIP 和校验文件。",
+            "type": "process",
+            "command": "pwsh",
+            "args": ["-NoProfile", "-File", "./scripts/Build-Plugin.ps1", "-SelectPlugin"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "presentation": {
+                "reveal": "always",
+                "focus": true,
+                "panel": "dedicated",
+                "clear": true,
+                "echo": false
             },
             "problemMatcher": []
         }

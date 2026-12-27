@@ -1,41 +1,60 @@
 #requires -Version 7.4
+[CmdletBinding(DefaultParameterSetName = 'Project')]
 param(
-    [Parameter(Mandatory)][string]$Project,
-    [Parameter(Mandatory)][string]$HostSdkDir,
-    [Parameter(Mandatory)][string]$Output
+    [Parameter(Mandatory, ParameterSetName = 'Project')][string]$Project,
+    [Parameter(Mandatory, ParameterSetName = 'Select')][switch]$SelectPlugin,
+    [ValidateNotNullOrWhiteSpace()][string]$HostSdkDir,
+    [ValidateNotNullOrWhiteSpace()][string]$Output
 )
 $ErrorActionPreference = 'Stop'
-$hostSdk = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($HostSdkDir)
-foreach ($assembly in @('TractorTool.Contracts.dll', 'TractorTool.UI.dll')) {
-    if (!(Test-Path -LiteralPath (Join-Path $hostSdk $assembly) -PathType Leaf)) { throw 'HostSdkDir 必须指向已经发布的宿主。' }
+. (Join-Path $PSScriptRoot 'DistributionFiles.ps1')
+$repo = Split-Path $PSScriptRoot
+if ($SelectPlugin) {
+    $Project = & (Join-Path $PSScriptRoot 'Get-DistributionPlugins.ps1') -Repository $repo -SelectOne
+    if (!$Project) { Write-Host '已取消发布。'; return }
 }
-$hostDeps = Get-Content -LiteralPath (Join-Path $hostSdk 'TractorTool.deps.json') -Raw | ConvertFrom-Json -AsHashtable
-. (Join-Path $PSScriptRoot 'PluginAssemblyPolicy.ps1')
-$hostConfig = Get-Content -LiteralPath (Join-Path $hostSdk 'TractorTool.runtimeconfig.json') -Raw | ConvertFrom-Json -AsHashtable
+$Project = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Project)
+$projectRoot = Split-Path $Project
+$hostFiles = $null
+$runtime = 'win-x64'
+if ($HostSdkDir) {
+    $HostSdkDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($HostSdkDir)
+    $hostDeps = Get-Content -LiteralPath (Join-Path $HostSdkDir 'TractorTool.deps.json') -Raw | ConvertFrom-Json -AsHashtable
+    if ($hostDeps.runtimeTarget.name -match '/([^/]+)$') { $runtime = $Matches[1] }
+}
+$manifest = & (Join-Path $PSScriptRoot 'Read-PluginManifest.ps1') -Path (Join-Path $projectRoot 'plugin.json') -TargetRuntime $runtime
+if (!$HostSdkDir -or !$Output) {
+    $run = New-LocalPublishPath
+    if (!$Output) { $Output = Join-Path $run 'plugin' }
+    if (!$HostSdkDir) {
+        $HostSdkDir = Join-Path $run 'host'
+        & (Join-Path $PSScriptRoot 'Publish-Host.ps1') -Output $HostSdkDir
+        $hostFiles = @(Get-DistributionFiles $HostSdkDir)
+        $hostDeps = Get-Content -LiteralPath (Join-Path $HostSdkDir 'TractorTool.deps.json') -Raw | ConvertFrom-Json -AsHashtable
+    }
+}
+foreach ($assembly in @('TractorTool.Contracts.dll', 'TractorTool.UI.dll')) {
+    if (!(Test-Path -LiteralPath (Join-Path $HostSdkDir $assembly) -PathType Leaf)) { throw 'HostSdkDir 必须指向已经发布的宿主。' }
+}
+. (Join-Path $PSScriptRoot 'PluginPackagePolicy.ps1')
+$hostConfig = Get-Content -LiteralPath (Join-Path $HostSdkDir 'TractorTool.runtimeconfig.json') -Raw | ConvertFrom-Json -AsHashtable
 $sdkPolicy = Get-PluginSdkAssemblyPolicy $hostConfig $hostDeps
 $hostAvalonia = @($hostDeps.libraries.Keys | Where-Object { $_ -like 'Avalonia/*' -and $hostDeps.libraries[$_].type -eq 'package' })
 if ($hostAvalonia.Count -ne 1) { throw '已发布宿主的 TractorTool.deps.json 缺少唯一的 Avalonia 包版本。' }
 $hostAvaloniaVersion = $hostAvalonia[0].Split('/')[1]
-function Read-PluginManifest([string]$Path, [string]$AvaloniaVersion) {
-    $manifest = & (Join-Path $PSScriptRoot 'Read-PluginManifest.ps1') -Path $Path
-    if ($manifest.avaloniaVersion -cne $AvaloniaVersion) {
-        throw "Avalonia 版本不兼容：$Path 声明 '$($manifest.avaloniaVersion)'，目标宿主为 '$AvaloniaVersion'。"
-    }
-    $manifest
+if ($manifest.AvaloniaVersion -cne $hostAvaloniaVersion) {
+    throw "Avalonia 版本不兼容：插件声明 '$($manifest.AvaloniaVersion)'，目标宿主为 '$hostAvaloniaVersion'。"
 }
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 if ((Test-Path -LiteralPath $destination) -and (Get-ChildItem -LiteralPath $destination -Force | Select-Object -First 1)) {
     throw '插件输出目录必须为空，避免覆盖旧包。'
 }
-$Project = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Project)
-$projectRoot = Split-Path $Project
-$manifest = Read-PluginManifest (Join-Path $projectRoot 'plugin.json') $hostAvaloniaVersion
 $files = Join-Path $destination 'files'
 # Normal restore is required when switching between source SDK references and published DLLs.
 $assetsPathFile = [IO.Path]::GetTempFileName()
 Push-Location $projectRoot
 try {
-    dotnet build $Project -t:Rebuild -c Release -m:1 -nr:false "-p:HostSdkDir=$hostSdk" "-p:Version=$($manifest.version)" -o $files `
+    dotnet build $Project -t:Rebuild -c Release -m:1 -nr:false "-p:HostSdkDir=$HostSdkDir" "-p:Version=$($manifest.version)" -o $files `
         -getProperty:ProjectAssetsFile "-getResultOutputFile:$assetsPathFile"
     if ($LASTEXITCODE -ne 0) { throw '插件构建失败。' }
     $assetsPath = (Get-Content -LiteralPath $assetsPathFile -Raw).Trim()
@@ -44,23 +63,10 @@ try {
     Pop-Location
     Remove-Item -LiteralPath $assetsPathFile
 }
-$outputFiles = Get-ChildItem -LiteralPath $files -Force -Recurse -File
-$manifestPath = Join-Path $files 'plugin.json'
-if ($outputFiles.FullName -cnotcontains $manifestPath) { throw '插件 ZIP 根目录必须包含 plugin.json。' }
-$builtManifest = Read-PluginManifest $manifestPath $hostAvaloniaVersion
-if ($builtManifest.id -cne $manifest.id -or $builtManifest.version -cne $manifest.version) { throw '构建输出与源清单的插件 ID 或版本不一致。' }
-if ($outputFiles.FullName -notcontains (Join-Path $files $builtManifest.EntryAssembly)) {
-    throw "构建输出缺少入口程序集：$($builtManifest.EntryAssembly)"
-}
 foreach ($package in $assets.libraries.Keys) {
     if ($package -like 'Avalonia/*' -and $assets.libraries[$package].type -eq 'package' -and $package.Split('/')[1] -cne $hostAvaloniaVersion) {
         throw "插件还原了 $package，目标宿主使用 $($hostAvalonia[0])。请按目标宿主基线重新编译。"
     }
-}
-foreach ($file in $outputFiles) {
-    Assert-PluginSdkFile $sdkPolicy $file.Name $builtManifest.uiApiVersion
-    Assert-PluginPythonFile $builtManifest $file.Name
-    Assert-PluginNodeFile $builtManifest ([IO.Path]::GetRelativePath($files, $file.FullName))
 }
 $licenses = Join-Path $files 'Licenses'
 # Only collect this known license when the package actually ships; MVVM is not an SDK requirement.
@@ -78,9 +84,20 @@ if (Test-Path -LiteralPath (Join-Path $files 'CommunityToolkit.Mvvm.dll') -PathT
 $privateLicenses = Join-Path $projectRoot 'Licenses'
 if (Test-Path -LiteralPath $privateLicenses) {
     New-Item -ItemType Directory -Path $licenses -Force | Out-Null
-    Get-ChildItem -LiteralPath $privateLicenses | Copy-Item -Destination $licenses -Recurse
+    Get-ChildItem -LiteralPath $privateLicenses -Force | Copy-Item -Destination $licenses -Recurse -Force
+}
+# CreateFromDirectory can follow links without preserving them in the ZIP.
+if (Get-ChildItem -LiteralPath $files -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1) {
+    throw '插件构建输出不能包含链接。'
 }
 $archive = Join-Path $destination "$($manifest.id)-$($manifest.version).zip"
-[IO.Compression.ZipFile]::CreateFromDirectory($files, $archive)
+$temporary = "$archive.partial"
+try {
+    [IO.Compression.ZipFile]::CreateFromDirectory($files, $temporary)
+    $checked = Read-PluginArchive $temporary $manifest $sdkPolicy $runtime
+    if ($checked.Manifest.AvaloniaVersion -cne $hostAvaloniaVersion) { throw '构建输出与目标宿主的 Avalonia 版本不一致。' }
+    if ($null -ne $hostFiles) { Assert-HostFilesUnchanged $hostFiles @(Get-DistributionFiles $HostSdkDir) }
+    [IO.File]::Move($temporary, $archive)
+} finally { [IO.File]::Delete($temporary) }
 (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash | Set-Content -LiteralPath "$archive.sha256" -Encoding ascii
 Write-Output "插件 ZIP：$archive"

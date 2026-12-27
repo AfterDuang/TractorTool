@@ -86,7 +86,7 @@ TractorTool.Plugins.Example/
 
 根清单文件名固定为 `plugin.json`，区分大小写。推荐 UTF-8，可带 BOM，兼容带 BOM 的 UTF-16 和 UTF-32。按解压后的原始字节数计，含 BOM 在内最多 128 KiB。字段名不区分大小写，不能重复声明 `id` 与 `ID`。工具标识等字典键保留大小写，`RG` 与 `rg` 可以分别声明。
 
-`apiVersion` 和 `uiApiVersion` 使用规范的 `主版本.次版本`，按整数比较两个分量，例如 `1.10` 高于 `1.9`。[打包脚本](../scripts/Read-PluginManifest.ps1) 预检两项协议版本和依赖能力，构建后核对入口 DLL 是否存在。安装和装载仍由[宿主兼容检查](../TractorTool.Core/Plugins/PluginManifest.cs)裁定。
+`apiVersion` 和 `uiApiVersion` 使用规范的 `主版本.次版本`，按整数比较两个分量，例如 `1.10` 高于 `1.9`。[打包脚本](../scripts/Read-PluginManifest.ps1) 预检协议与依赖能力、目标平台、依赖 ID 和规范三段版本。同一依赖不能重复声明同一 RID。收集许可后对[实际 ZIP](../scripts/README.md#插件打包的现有适用范围)检查入口 DLL、共享程序集和包大小等限制。安装和装载仍由[宿主兼容检查](../TractorTool.Core/Plugins/PluginManifest.cs)裁定。
 
 管理页已提供本地 ZIP 安装/更新、启用/禁用、卸载与可用时回退，重启生效。活动版本由安装目录的管理记录明确指定；未纳入管理的多个同 ID 候选仍报告冲突，不自动选最高版本。旧 `disabledPlugins` 只用于未管理插件，接管后的状态以管理记录为准。禁用、不兼容、损坏的插件只显示清单状态，不为了获取名称而执行入口。
 
@@ -447,7 +447,9 @@ dotnet build TractorTool.slnx -c Debug -m:1 -nr:false
 
 插件开发输出保留在该工程的 bin 下，不自动复制进调试宿主的 Plugins，不绕过安装状态覆盖现有版本。源码模式可能包含公共项目的传递依赖，不能把整个 bin 目录当正式插件包。需要安装时使用下方独立打包流程；宿主和插件版本各自维护。
 
-独立交付须先发布宿主到新目录并记录原文件哈希，再引用该 SDK 构建插件、核对完整依赖与许可，最后复核宿主哈希未变。源码模式编译不能代替独立构建证据；ZIP 安装、DLL 装载及真实交互也分别取证。
+仓内单插件交付可在 VS Code 运行 **TractorTool：发布单个插件**，或执行 `./scripts/Build-Plugin.ps1 -SelectPlugin`。按编号选择，直接回车取消。默认从当前源码发布纯宿主 SDK，仅编译选定插件，交付本次 `plugin/` 下的 ZIP 和 `.sha256`。指定目标宿主或仓外工程时使用下方命令。
+
+独立交付须核对依赖与许可。自动准备 SDK 时脚本会核对构建前后的宿主文件和摘要。显式传入 `-HostSdkDir` 时由调用方核对，整包和离屏验证各自统一清点一次。源码模式编译不能代替独立构建证据，ZIP 安装、DLL 装载及真实交互也分别取证。
 
 仓内插件引用 Avalonia、MVVM 时，`PackageReference` 沿用[框架版本](../Directory.Packages.props)。仅供插件业务使用的 NuGet 库，在插件自己的 `.csproj` 中用 `<PackageReference Include="包名" VersionOverride="版本" />` 定版。MVVM 和业务私有库随使用它们的插件交付。仓外插件自行管理 NuGet 版本，按目标宿主填写 `plugin.json` 的 `avaloniaVersion`。脚本从插件目录调用 `dotnet`，仓外项目可用自己的 `global.json` 选择 SDK。
 

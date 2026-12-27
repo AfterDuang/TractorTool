@@ -89,15 +89,24 @@ dotnet build ./TractorTool.slnx -c Debug -m:1 -nr:false
 
 ### 构建分发包
 
-在 VS Code 中点击 **终端 → 运行任务 → TractorTool：本地发布**，选择 **ZIP 压缩包** 或 **ZIP＋Windows 安装包**。
+在 VS Code 的 **终端 → 运行任务** 中选择本地发布方式。
 
-每次输出到新的 `artifacts/local-publish-日期时间-随机后缀/distribution`，终端显示完整路径。安装包模式会下载并校验 Inno Setup 构建工具；任务只构建和校验，不安装、启动或上传。
+- **TractorTool：发布软件** 选择 ZIP 或 ZIP＋Windows 安装包，产物在 `distribution/assets/`。安装包模式会下载并校验 Inno Setup 构建工具。
+- **TractorTool：发布单个插件** 在终端输入插件编号，直接回车可取消。任务从当前源码发布纯宿主 SDK，仅构建选定插件，在 `plugin/` 生成 ZIP 和 SHA256 校验文件。
 
-命令行方式仍可用：从仓库根目录执行；输出目录必须尚不存在，重复构建请换一个新目录：
+每次使用新的 `artifacts/local-publish-日期时间-随机后缀/`，终端显示完整路径。任务不会安装、启动或上传软件。
+
+在仓库根目录也可以直接执行以下命令。省略 `-Output` 会为本次发布新建目录。
 
 ```powershell
-# 完整分发与校验文件
+# 选择一个仓内插件
+./scripts/Build-Plugin.ps1 -SelectPlugin
+
+# 完整 ZIP 分发，指定尚不存在的输出目录
 ./scripts/Build-Distribution.ps1 -Output ./artifacts/local-distribution
+
+# 完整 ZIP 分发并生成 Windows 安装包
+./scripts/Build-Distribution.ps1 -Kind installer
 
 # 只校验产物，不启动软件
 ./scripts/Verify-Distribution.ps1 -AssetsDir ./artifacts/local-distribution/assets
@@ -185,7 +194,11 @@ TractorTool/
 ├─ Plugins/                                    独立工具插件源码，不属于框架业务
 ├─ tests/                                      核心、插件、UI 检查与独立装载夹具
 ├─ scripts/                                    构建、发布、插件打包与产物校验
-│  └─ Read-PluginManifest.ps1                  随包发现、独立打包和 ZIP 校验共用的清单预检
+│  ├─ Build-Distribution.ps1                   软件发布入口，默认 ZIP，可同时生成安装器
+│  ├─ Build-Plugin.ps1                         单插件发布入口，可交互选择或指定工程
+│  ├─ Read-PluginManifest.ps1                  随包发现、独立打包和 ZIP 校验共用的清单预检
+│  ├─ PluginPackagePolicy.ps1                  共享 SDK 规则与插件 ZIP 静态校验
+│  └─ DistributionFiles.ps1                    发布目录、文件清单和校验值
 ├─ packaging/                                  安装器、分发说明与许可资料
 ├─ .github/workflows/                          调用统一脚本的 CI 与标签发布流程
 ├─ Docs/                                       需求、架构、接入规范与开发验收文档

@@ -2,11 +2,8 @@
 # Build-time tool only. Portable mode creates no uninstaller or file associations.
 param([Parameter(Mandatory)][string]$Output)
 $ErrorActionPreference = 'Stop'
-$destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
-if (Test-Path -LiteralPath $destination) { throw '编译器目录必须是尚不存在的新目录。' }
-for ($ancestor = Split-Path $destination; $ancestor; $ancestor = Split-Path $ancestor) {
-    if ((Test-Path -LiteralPath $ancestor) -and ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '编译工具目录不能经过目录链接。' }
-}
+. (Join-Path $PSScriptRoot 'DistributionFiles.ps1')
+$destination = Get-NewDistributionPath $Output
 $version = '6.7.3'
 $hash = '9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732'
 New-Item -ItemType Directory -Path $destination | Out-Null

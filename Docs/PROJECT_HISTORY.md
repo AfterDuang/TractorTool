@@ -14,6 +14,9 @@
 
 | 阶段 | 记录 |
 | --- | --- |
+| 分发 | [E193 · 本地与 CI 分发入口（2026-12-27）](#evidence-distribution-entry) |
+| 分发 | [E192 · 插件 ZIP 与宿主文件清单（2026-12-27）](#evidence-plugin-archive-policy) |
+| 分发 | [E191 · 本地发布入口（2026-12-27）](#evidence-local-publish-entry) |
 | 宿主与分发 | [E190 · 清单读取与打包预检（2026-12-27）](#evidence-manifest-readers) |
 | 宿主 | [E189 · 启动提交与迁移清点（2026-12-27）](#evidence-startup-migration-scans) |
 | 宿主 | [E188 · 插件备份与依赖管理（2026-12-26）](#evidence-snapshot-consent) |
@@ -228,6 +231,36 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 证据目录为 `artifacts/e119-video-icon`。首次构建因 Tee-Object 的相对日志路径随脚本 Push-Location 改变而未完成打包；改用绝对日志路径、另一个新输出目录后，Build-Plugin.ps1 引用 E117 发布 SDK 独立构建成功，build.log 记录 0 警告/0 错误。交付 `package/TractorTool.VideoExport-0.5.7.zip`；static-checks.json 核对 ZIP 11 文件、根清单、资源/许可、SHA256 和无共享 DLL 副本，380 个 SDK 原文件哈希未变。ZIP SHA256 为 `0C2BD634BF8DCF8F8AE6CFDA3A29C1174707C4A3501BE187B424C02B81B53036`。
 
 已查看 icon-preview.png 的浅深背景 24/32 像素素材，轮廓可辨且无裁切；未运行应用、检查程序、媒体处理或 UI 自动化，未安装更新/改用户数据/重建整包。真实导航与设置图标仍由用户确认；保留剪贴板插件和 IDE 并行修改。
+
+<a id="evidence-distribution-entry"></a>
+
+## E193 本地与 CI 分发入口（2026-12-27）
+
+基于 `Dev / 9299db6`。Build-Distribution 接管默认目录和 Inno 准备，兼容显式 CompilerPath。输出路径检查及 SHA256SUMS 写入各维护一份。安装器编译和来源记录使用同一份源 ZIP 摘要。三批修改分别通过子代理静态复核。
+
+最终隔离回归记录如下，日志位于 `artifacts/e191-193/`。
+
+- `./scripts/Verify-PluginHost.ps1` 通过，Core 474/474、离屏 126/126，235 个宿主文件未变，机制插件文件符合计划。完整证据在 `artifacts/plugin-host-20261227-213108-c1739d/`。分发夹具见 `distribution-three.txt`。
+- 按 tasks.json 参数运行纯 ZIP 和单插件任务，输出分别在 `artifacts/local-publish-20261227-213214-4b15a2/distribution/assets/` 与 `artifacts/local-publish-20261227-213255-f6b371/plugin/`。纯 ZIP 未准备 Inno，剪贴板历史插件 ZIP 的 SHA256 核对通过。见 `zip-final.txt` 与 `single-three.txt`。
+- `./scripts/Build-Distribution.ps1 -Output ./artifacts/e193install -Kind installer` 完成编译工具下载和签名校验、安装器构建及静态验包。两种整包均核对 482 个文件、6 个插件。安装器摘要匹配合并后产物。冲突参数、已有目录和以未提交工作区产物尝试标签校验均被拒绝。见 `installer.txt` 与 `metadata.txt`。
+
+NuGet 漏洞数据读取仍报 NU1900（访问被拒）。未操作真实 VS Code 界面、启动主窗口、运行成品安装器、上传产物或执行远端 CI。
+
+<a id="evidence-plugin-archive-policy"></a>
+
+## E192 插件 ZIP 与宿主文件清单（2026-12-27）
+
+目标平台、依赖身份和重复下载 RID 在构建前预检。独立打包与整包共用成品检查，插件限额只应用于插件 ZIP。分发夹具覆盖配额、链接、路径和宿主文件增删改。复核后补齐隐藏文件复制，归档前拒绝输出链接。临时复制机制插件工程，在 Licenses 下放入模拟 Avalonia.Controls.dll 后打包被拒，未留下 ZIP 或半成品。
+
+第二批中途运行 `./scripts/Verify-PluginHost.ps1`，Core 474/474，发布宿主离屏集成 126/126，235 个宿主文件不变。此轮结果在隐藏文件复制修正前取得。证据见 `artifacts/plugin-host-20261227-212404-b7b021/` 和 `artifacts/e191-193/` 下的 `distribution-two.txt`、`single-two.txt`、`negative/check.txt`。
+
+<a id="evidence-local-publish-entry"></a>
+
+## E191 本地发布入口（2026-12-27）
+
+基于 `Dev / 9299db6`。软件和单插件各有一个 VS Code 任务。复核后显式空路径报错，单选只返回工程路径，完整源清单在准备 SDK 前校验。临时夹具的路径断言改按 Windows 完整路径比较后，`./tests/DistributionPluginsChecks.ps1` 通过，含坏清单隔离、无效编号和取消。
+
+终端向 `./scripts/Build-Plugin.ps1 -SelectPlugin` 输入 1，列出六项并独立构建剪贴板历史，ZIP 和 SHA256 一致。NuGet 漏洞数据读取出现 NU1900，沙箱外重试仍有警告。见 `artifacts/e191-193/single-final.txt` 和 `distribution-one.txt`。未操作真实 VS Code 菜单。
 
 <a id="evidence-manifest-readers"></a>
 

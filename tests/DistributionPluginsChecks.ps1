@@ -5,6 +5,8 @@ $repo = Split-Path $PSScriptRoot
 $readPlugins = Join-Path $repo 'scripts/Get-DistributionPlugins.ps1'
 $verify = Join-Path $repo 'scripts/Verify-Distribution.ps1'
 $readManifest = Join-Path $repo 'scripts/Read-PluginManifest.ps1'
+. (Join-Path $repo 'scripts/DistributionFiles.ps1')
+. (Join-Path $repo 'scripts/PluginPackagePolicy.ps1')
 $sample = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'IndependentPlugin/plugin.json'))
 $template = $sample | ConvertFrom-Json -AsHashtable
 $tempParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar)
@@ -107,17 +109,57 @@ function New-DistributionFixture([string]$Name, [int]$Count, [switch]$Duplicate,
     }
     Write-Json (Join-Path $assets 'release.json') @{ version = '0.1.0'; runtime = 'win-x64'; archive = 'Bundle.zip'; bundleDirectory = 'Bundle'; plugins = $records }
     Copy-Item -LiteralPath (Join-Path $assets 'release.json') -Destination $layout
-    $inventory = @(Get-ChildItem -LiteralPath $layout -Recurse -File | ForEach-Object {
-        @{ path = [IO.Path]::GetRelativePath($layout, $_.FullName).Replace('\', '/'); size = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash }
-    })
-    Write-Json (Join-Path $layout 'files.json') $inventory
+    Write-Json (Join-Path $layout 'files.json') @(Get-DistributionFiles $layout)
     [IO.Compression.ZipFile]::CreateFromDirectory($layout, (Join-Path $assets 'Bundle.zip'), [IO.Compression.CompressionLevel]::Optimal, $true)
-    Get-ChildItem -LiteralPath $assets -File | ForEach-Object {
-        '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName).Hash, $_.Name
-    } | Set-Content -LiteralPath (Join-Path $assets 'SHA256SUMS') -Encoding ascii
+    Write-DistributionChecksums $assets
     return $assets
 }
 try {
+    $hostRoot = (New-Item -ItemType Directory -Path (Join-Path $scratch 'host')).FullName
+    $original = Join-Path $hostRoot 'Original.dll'
+    $extra = Join-Path $hostRoot 'Unexpected.dll'
+    Set-Content -LiteralPath $original -Value 'initial'
+    $before = @(Get-DistributionFiles $hostRoot)
+    Assert-HostFilesUnchanged $before @(Get-DistributionFiles $hostRoot)
+    Set-Content -LiteralPath $extra -Value 'extra'
+    $withExtra = @(Get-DistributionFiles $hostRoot)
+    Expect-Rejection { Assert-HostFilesUnchanged $before $withExtra } 'Unexpected.dll'
+    Expect-Rejection { Assert-HostFilesUnchanged $withExtra $before } 'Unexpected.dll'
+    Set-Content -LiteralPath $original -Value 'changed'
+    Expect-Rejection { Assert-HostFilesUnchanged $withExtra @(Get-DistributionFiles $hostRoot) } 'Original.dll'
+    Expect-Rejection { Get-NewDistributionPath $hostRoot } '尚不存在的新目录'
+
+    # Installer builds add files after the first checksum pass.
+    Write-DistributionChecksums $hostRoot
+    $added = Join-Path $hostRoot 'Added.exe'
+    Set-Content -LiteralPath $added -Value 'fixture'
+    Write-DistributionChecksums $hostRoot
+    $sums = @(Get-Content -LiteralPath (Join-Path $hostRoot 'SHA256SUMS'))
+    $expected = foreach ($file in $added, $original, $extra) {
+        "$((Get-FileHash -LiteralPath $file).Hash)  $([IO.Path]::GetFileName($file))"
+    }
+    if (Compare-Object $expected $sums -SyncWindow 0 -CaseSensitive) { throw '重新生成的 SHA256SUMS 内容或顺序不正确。' }
+
+    # Use entry metadata for size limits without writing hundreds of MiB on the runner.
+    $entry = @{ FullName = 'a.dll'; Length = 256MB; ExternalAttributes = 0 }
+    $archive = @{ Entries = @($entry) }
+    Get-ZipFiles $archive '' -Plugin | Out-Null
+    $archive.Entries += @{ FullName = 'b.dll'; Length = 1; ExternalAttributes = 0 }
+    Expect-Rejection { Get-ZipFiles $archive '' -Plugin } '解压大小超过'
+    Get-ZipFiles $archive '' | Out-Null
+    $archive.Entries = @($entry) * 5001
+    Expect-Rejection { Get-ZipFiles $archive '' -Plugin } '数量超过'
+    $archive.Entries = @($entry)
+    $entry.ExternalAttributes = 0x400
+    Expect-Rejection { Get-ZipFiles $archive '' -Plugin } '链接或特殊文件'
+    $entry.ExternalAttributes = 0
+    foreach ($entryName in @(('x' * 241), ('a/' * 32 + 'b'))) {
+        $entry.FullName = $entryName
+        Expect-Rejection { Get-ZipFiles $archive '' -Plugin } '路径超限'
+    }
+    $archive.Entries = @(@{ FullName = 'Dir/' }, @{ FullName = 'dir/' })
+    Expect-Rejection { Get-ZipFiles $archive '' -Plugin } '路径超限或重复'
+
     # The same independent plugin and byte boundaries as PluginManagementChecks.CheckManifestReaders.
     $utf8 = [Text.Encoding]::UTF8
     $utf16 = [Text.Encoding]::Unicode
@@ -179,6 +221,20 @@ try {
     Expect-Rejection { & $readPlugins -Repository $scratch } '清单身份无效'
     Set-Content -LiteralPath $secondManifest -Value '{broken'
     Expect-Rejection { & $readPlugins -Repository $scratch } 'JSON'
+    # Limit the prompt replacement to this fixture. A broken sibling must not block a single build.
+    & {
+        function Read-Host { $answer }
+        $answer = '1'
+        $single = & $readPlugins -Repository $scratch -SelectOne
+        if ($single -ne [IO.Path]::GetFullPath($firstProject)) { throw "应选择 $firstProject，实际为 $single。" }
+        $answer = '2'
+        $broken = & $readPlugins -Repository $scratch -SelectOne
+        Expect-Rejection { & $readManifest -Path (Join-Path (Split-Path $broken) 'plugin.json') } 'JSON'
+        $answer = '0'
+        Expect-Rejection { & $readPlugins -Repository $scratch -SelectOne } '编号无效'
+        $answer = ''
+        if (& $readPlugins -Repository $scratch -SelectOne) { throw '取消后仍选中了插件。' }
+    }
     $duplicateAssets = New-DistributionFixture 'duplicate' 1 -Duplicate
     & $verify -AssetsDir (New-DistributionFixture 'private-ui-extension' 1 -ExtraPaths 'Plugins/Example.Plugin0/1.2.3/Avalonia.Independent.dll')
     $sharedDll = New-DistributionFixture 'shared-ui-copy' 1 -ExtraPaths 'Plugins/Example.Plugin0/1.2.3/nested/AVALONIA.CONTROLS.DLL'
@@ -189,6 +245,7 @@ try {
     Expect-Rejection { & $verify -AssetsDir (New-DistributionFixture 'case-mismatch' 1 -MisCasedId) } 'ID 或版本不一致'
     Expect-Rejection { & $verify -AssetsDir (New-DistributionFixture 'manifest-name' 1 -ManifestName 'Plugin.json') } '根目录必须包含 plugin.json'
     Expect-Rejection { & $verify -AssetsDir (New-DistributionFixture 'missing-entry' 1 -MissingEntry) } '缺少入口程序集'
+    Expect-Rejection { & $verify -AssetsDir (New-DistributionFixture 'license-sdk' 1 -ExtraPaths 'Plugins/Example.Plugin0/1.2.3/Licenses/Avalonia.Controls.dll') } '共享程序集'
     # The first plugin references a recipe supplied by the second. The third requires a different version.
     $tools = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     $tools.Add('PSObject', @{ pAtH = 'upstream\bin\custom-probe.exe' })
@@ -199,6 +256,29 @@ try {
     $tools.Add('rg', @{ path = 'lower-probe.exe' })
     $tools.Add('GetEnumerator', @{ path = 'enumerator-probe.exe' })
     $download = @{ RiD = 'win-x64'; sHa256 = 'ab' * 32; ToOlS = $tools }
+    $platformTest = New-TestManifest
+    foreach ($platform in 'WINDOWS', 'WIN-X64') {
+        $platformTest.supportedPlatforms = @($platform)
+        & $readManifest -Json (ConvertTo-Json $platformTest) -TargetRuntime 'win-x64' | Out-Null
+    }
+    $platformTest.supportedPlatforms = @('linux-x64')
+    & $readManifest -Json (ConvertTo-Json $platformTest) | Out-Null
+    Expect-Rejection { & $readManifest -Json (ConvertTo-Json $platformTest) -TargetRuntime 'win-x64' } '插件不支持目标平台'
+    $dependency = @{ id = 'Example.External'; version = '1.0.0' }
+    $invalid = New-TestManifest
+    $invalid.dependencies = @($dependency) * 33
+    Expect-Rejection { & $readManifest -Json (ConvertTo-Json $invalid -Depth 8) } '清单依赖过多'
+    $invalid.dependencies = @($dependency, $dependency)
+    Expect-Rejection { & $readManifest -Json (ConvertTo-Json $invalid -Depth 8) } '清单依赖重复'
+    $invalid.dependencies = @($dependency)
+    $dependency.version = '1.0'
+    Expect-Rejection { & $readManifest -Json (ConvertTo-Json $invalid -Depth 8) } '依赖标识或版本无效'
+    $dependency.version = '1.0.0'
+    $dependency.downloads = $null
+    Expect-Rejection { & $readManifest -Json (ConvertTo-Json $invalid -Depth 8) } '依赖下载列表为空或过多'
+    $dependency.downloads = @($download, $download.Clone())
+    $dependency.downloads[1].rid = 'WIN-X64'
+    Expect-Rejection { & $readManifest -Json (ConvertTo-Json $invalid -Depth 8) } '依赖下载平台无效或重复'
     $deps = @{
         0 = @(@{ id = 'Example.External'; version = '1.0.0' })
         1 = @(@{ ID = 'Example.External'; vErSiOn = '1.0.0'; DoWnLoAdS = @($download) })

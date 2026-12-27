@@ -8,9 +8,13 @@
 
 ## 1. 当前状态
 
+**Dev · 发布维护**　基于 `9299db6`。[E191](PROJECT_HISTORY.md#evidence-local-publish-entry) 增加单插件选择，[E192](PROJECT_HISTORY.md#evidence-plugin-archive-policy) 统一插件 ZIP 校验并核对宿主文件增删，[E193](PROJECT_HISTORY.md#evidence-distribution-entry) 让 VS Code 和 CI 共用安装包入口、输出路径规则和摘要生成逻辑。版本及公开 SDK 未变。
+
+**本轮隔离回归**　Core 474/474、发布宿主离屏集成 126/126，235 个宿主文件不变。分发夹具、许可目录夹带共享 DLL 的拒绝用例、剪贴板历史独立打包与摘要核对通过。纯 ZIP 和含安装器的本地分发均通过静态校验（482 个文件、6 个插件）。用户另通过 VS Code 任务打包视频导出插件，ZIP 摘要、清单和入口文件核对通过。NuGet 漏洞数据访问被拒，出现 NU1900。未启动真实应用、运行成品安装器或执行远端 CI。
+
 **Dev 启动、迁移与清单优化**　基于 `6bd76cf`。[E189](PROJECT_HISTORY.md#evidence-startup-migration-scans) 在插件发现后重建引用，按批保存加载结果，迁移重建时仅清点当前环境。[E190](PROJECT_HISTORY.md#evidence-manifest-readers) 统一目录、ZIP 与历史清理的清单读取规则，打包检查清单名称及入口 DLL。产品版本、公开 SDK 和磁盘格式未变。
 
-**本轮验证**　Release 隔离回归通过，Core 474/474、发布宿主离屏集成 126/126，235 个宿主文件哈希不变。临时工程和 ZIP 分发夹具通过。尚未在真实桌面验收多插件升级或测量大数据根迁移耗时，未运行完整正式分发和远端 CI。
+**E189–E190 验证**　Release 隔离回归通过，Core 474/474、发布宿主离屏集成 126/126，235 个宿主文件哈希不变。临时工程和 ZIP 分发夹具通过。尚未在真实桌面验收多插件升级或测量大数据根迁移耗时，未运行完整正式分发和远端 CI。
 
 **2.0.2 之后的插件备份与依赖管理**　[E188](PROJECT_HISTORY.md#evidence-snapshot-consent) 减少插件升级备份的重复校验，工具和 DLL 的最后一名申请者取消后撤回待确认弹窗。依赖卡片只显示一次当前错误，插件重试成功后清除旧提示。自动检查随 E190 通过，实机操作待验收。
 
@@ -112,7 +116,7 @@ Packages 在面包屑下按“外部工具、DLL 运行库、Python 环境、Nod
 - 管理主记录丢失：错误中列出 `state.json` 和 `.bak` 位置。先备份 `.management`，核对备份是否符合当前插件启停、活动版本及待处理变更；只有确认一致才恢复为主记录。无法确认时保留现场与日志供排查，不直接套用旧备份。
 - 待安装代码归属不明：错误中列出目标及暂存版本目录。备份相关目录和 `.management` 后，对照原安装包及变更记录核对；无法确认时保留现场供排查，不删除记录以强行解除失败。“打开恢复文件”指向插件数据快照，不能代替管理记录备份。
 
-**交互式本地发布：终端 → 运行任务 → TractorTool：本地发布 → 选择 ZIP 或 ZIP＋Windows 安装包。** 配置见 [tasks.json](../.vscode/tasks.json)，自动使用 `artifacts/local-publish-日期时间-随机后缀/distribution/assets` 保存最终产物，不覆盖旧目录。需 PowerShell 7.4+（`pwsh` 在 PATH 中）；安装包模式会下载并验证固定便携编译器。版本沿用工程默认，流程复用本地/CI 脚本，不自动安装、启动或上传，也不改变 F5 启动项。详细操作见 [项目首页](../README.md#构建分发包)。
+**本地发布**　在 VS Code 的终端菜单运行 [发布软件或发布单个插件任务](../.vscode/tasks.json)。需 PowerShell 7.4+（`pwsh` 在 PATH 中）。两项任务共用仓库脚本，各自新建输出目录，不安装、启动或上传产物，不改变 F5 启动项。选择方法与路径见[项目首页](../README.md#构建分发包)。
 
 以下是操作入口，**不是本轮执行记录**；运行部分由用户决定。仓库根目录：
 
@@ -125,9 +129,10 @@ dotnet run --project .\TractorTool\TractorTool.csproj -- --profile-root H:\ProjH
 .\scripts\Publish-Host.ps1 -Output H:\ProjH\TractorTool\artifacts\manual-publish
 # PowerShell 7.4+：完整分发，目标必须尚不存在；版本默认来自 Directory.Build.props
 .\scripts\Build-Distribution.ps1 -Output H:\ProjH\TractorTool\artifacts\manual-distribution
-# 如需同时生成安装器，先在新目录准备固定版本便携编译器，再输出到另一新目录
-$compiler = .\scripts\Get-InnoCompiler.ps1 -Output H:\ProjH\TractorTool\artifacts\manual-inno
-.\scripts\Build-Distribution.ps1 -Output H:\ProjH\TractorTool\artifacts\manual-installer -CompilerPath $compiler
+# 同时生成安装器，自动准备便携编译器并新建输出目录
+.\scripts\Build-Distribution.ps1 -Kind installer
+# 从终端按编号选择一个插件
+.\scripts\Build-Plugin.ps1 -SelectPlugin
 # 仅核对产物文件，不运行应用
 .\scripts\Verify-Distribution.ps1 -AssetsDir H:\ProjH\TractorTool\artifacts\manual-distribution\assets
 ```
@@ -141,6 +146,8 @@ SDK 版本由根 global.json 与 CI 共用。ZIP 只解压到新目录，不覆�
 <a id="local-artifacts"></a>
 
 ### 本地产物与正式发布
+
+**E193 本地验证产物**　含安装器的分发位于 `artifacts/e193install/assets/`。纯 ZIP 和单插件的独立目录见 [E193](PROJECT_HISTORY.md#evidence-distribution-entry)。这些产物使用当前工作区，版本沿用 2.0.2，`sourceDirty=true` 的分发不能用于标签发布。
 
 #### 2.0.1 发布
 
@@ -209,7 +216,7 @@ E164 未改变插件接口，以上既有插件包仍可使用。历史版本清
 | 入口 | 覆盖及边界 |
 | --- | --- |
 | `dotnet run --project tests/TractorTool.FolderHistoryChecks -c Release -- --office` | Word、Excel 样本、原有纯文本比较及模拟快照提取；[E130](PROJECT_HISTORY.md#evidence-folder-history-office) 已通过 |
-| [DistributionPluginsChecks.ps1](../tests/DistributionPluginsChecks.ps1) | 使用临时工程与 ZIP 验证插件发现、清单编码与大小、身份和协议版本、入口文件、共享程序集及外部工具归属。CI 在构建安装包前运行 |
+| [DistributionPluginsChecks.ps1](../tests/DistributionPluginsChecks.ps1) | 临时工程与 ZIP 覆盖发现和单选、清单读取、平台与协议、依赖身份、入口与共享程序集、插件包配额、外部工具归属、宿主文件变化及摘要重生成。CI 在构建安装包前运行 |
 | `dotnet run --project tests/TractorTool.Checks -c Release` | 核心存储、管理、日志、依赖、任务与进程；Windows 部分包含真实子进程夹具，包使用内存 ZIP/虚拟 HTTP，不启动 FFmpeg |
 | `dotnet run --project tests/TractorTool.ClipboardChecks` | 剪贴板模型/替身，不证明 WinRT 实际系统行为 |
 | `dotnet run --project tests/TractorTool.VideoChecks` | 媒体数据、参数、进度与隔离输出替身，不证明真实转码或 GPU |

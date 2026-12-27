@@ -3,8 +3,10 @@ using namespace System.Collections.Generic
 using namespace System.Text.Json
 param(
     [Parameter(Mandatory, ParameterSetName = 'File')][string]$Path,
+    [Parameter(ParameterSetName = 'File')][switch]$NameOnly,
     [Parameter(Mandatory, ParameterSetName = 'Zip')][IO.Compression.ZipArchiveEntry]$Entry,
-    [Parameter(Mandatory, ParameterSetName = 'Text')][string]$Json
+    [Parameter(Mandatory, ParameterSetName = 'Text')][string]$Json,
+    [ValidateNotNullOrWhiteSpace()][string]$TargetRuntime
 )
 $ErrorActionPreference = 'Stop'
 # Only project fields consumed by build and verification. JsonSerializerDefaults.Web matches Core:
@@ -33,7 +35,7 @@ class ReleasePackageDownload {
 class ReleasePackageDependency {
     [string]$Id
     [string]$Version
-    [ReleasePackageDownload[]]$Downloads
+    [ReleasePackageDownload[]]$Downloads = @()
 }
 class ReleasePythonEnvironment {
     [string]$Id
@@ -113,9 +115,15 @@ try {
     throw [IO.InvalidDataException]::new("插件清单 JSON 无效。$($_.Exception.Message)", $_.Exception)
 }
 if ($null -eq $manifest) { throw '插件清单 JSON 为空。' }
+if ($NameOnly) { return $manifest.Name }
 function Test-StableId([string]$Id) {
     $Id -cmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$' -and !$Id.EndsWith('.') -and
         $Id -notmatch '^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|$)'
+}
+function Test-ManifestIdentity([string]$Id, [string]$Version) {
+    $parsed = $Version -as [version]
+    (Test-StableId $Id) -and $null -ne $parsed -and $parsed.Build -ge 0 -and
+        $parsed.Revision -eq -1 -and $parsed.ToString().Equals($Version)
 }
 function Get-ApiMinor([string]$Name, [string]$Requested, [version]$Current) {
     $api = $Requested -as [version]
@@ -125,9 +133,7 @@ function Get-ApiMinor([string]$Name, [string]$Requested, [version]$Current) {
     }
     $api.Minor
 }
-$version = $manifest.Version -as [version]
-if ($manifest.SchemaVersion -ne 1 -or !(Test-StableId $manifest.Id) -or $null -eq $version -or
-    $version.Build -lt 0 -or $version.Revision -ne -1 -or !$version.ToString().Equals($manifest.Version)) {
+if ($manifest.SchemaVersion -ne 1 -or !(Test-ManifestIdentity $manifest.Id $manifest.Version)) {
     throw "插件清单身份无效：$($manifest.Id) / $($manifest.Version)"
 }
 if ([string]::IsNullOrWhiteSpace($manifest.Name) -or [string]::IsNullOrWhiteSpace($manifest.EntryType) -or
@@ -135,6 +141,14 @@ if ([string]::IsNullOrWhiteSpace($manifest.Name) -or [string]::IsNullOrWhiteSpac
     $null -eq $manifest.Dependencies) { throw '插件清单缺少名称、入口类型、SDK 版本或有效的平台和依赖列表。' }
 foreach ($platform in $manifest.SupportedPlatforms) {
     if ([string]::IsNullOrWhiteSpace($platform)) { throw '插件平台声明无效。' }
+}
+if ($TargetRuntime) {
+    $os = $TargetRuntime.Split('-')[0]
+    if ($os -eq 'win') { $os = 'windows' }
+    $platforms = [HashSet[string]]::new($manifest.SupportedPlatforms, [StringComparer]::OrdinalIgnoreCase)
+    if (!$platforms.Contains($TargetRuntime) -and !$platforms.Contains($os)) {
+        throw "插件不支持目标平台：$($manifest.Id) / $TargetRuntime"
+    }
 }
 $apiMinor = Get-ApiMinor '插件 API' $manifest.ApiVersion '1.11'
 $null = Get-ApiMinor 'UI API' $manifest.UiApiVersion '1.6'
@@ -150,13 +164,23 @@ function Assert-PackageRelativePath([string]$Value) {
 }
 Assert-PackageRelativePath $manifest.EntryAssembly
 if (!$manifest.EntryAssembly.EndsWith('.dll', [StringComparison]::OrdinalIgnoreCase)) { throw '入口程序集必须为包内 DLL 相对路径。' }
+if ($manifest.Dependencies.Length -gt 32) { throw '清单依赖过多，最多 32 个。' }
+$packages = [HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($dependency in $manifest.Dependencies) {
     if ($apiMinor -lt 2) { throw '外部依赖需要 API 1.2 或更高。' }
+    if ($null -eq $dependency -or !(Test-ManifestIdentity $dependency.Id $dependency.Version)) {
+        throw "依赖标识或版本无效：$($dependency.Id) / $($dependency.Version)"
+    }
+    $key = "$($dependency.Id)/$($dependency.Version)"
+    if (!$packages.Add($key)) { throw "清单依赖重复：$key" }
+    if ($null -eq $dependency.Downloads -or $dependency.Downloads.Length -gt 16) { throw "依赖下载列表为空或过多：$key" }
+    $rids = [HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $kinds = [HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($download in $dependency.Downloads) {
         if ($null -eq $download -or $null -eq $download.Tools -or $null -eq $download.Libraries -or $null -eq $download.Archives) {
             throw '依赖下载资料或入口列表为空。'
         }
+        if (!(Test-StableId $download.Rid) -or !$rids.Add($download.Rid)) { throw "依赖下载平台无效或重复：$key / $($download.Rid)" }
         if ([string]::Equals($download.Kind, 'tool', [StringComparison]::OrdinalIgnoreCase)) {
             if ($download.Tools.get_Count() -notin 1..32 -or $download.Libraries.get_Count() -ne 0) { throw '工具包入口声明无效。' }
         } elseif ([string]::Equals($download.Kind, 'nativeLibrary', [StringComparison]::OrdinalIgnoreCase)) {

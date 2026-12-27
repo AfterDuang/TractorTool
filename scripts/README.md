@@ -1,6 +1,6 @@
 # 构建与维护脚本
 
-日常发布不用逐个运行这些脚本。在 VS Code 点击 **终端 → 运行任务 → TractorTool：本地发布**，选择 ZIP 或 ZIP＋Windows 安装包即可。菜单配置见 [tasks.json](../.vscode/tasks.json)，具体操作和运行环境见 [项目首页](../README.md#构建分发包)。
+日常在 VS Code 的 **终端 → 运行任务** 选择 **TractorTool：发布软件** 或 **TractorTool：发布单个插件**。菜单配置见 [tasks.json](../.vscode/tasks.json)，具体操作和运行环境见 [项目首页](../README.md#构建分发包)。
 
 这些脚本在开发电脑上构建或维护项目；本地“发布”是生成文件，不会自动上传 GitHub。
 
@@ -8,11 +8,13 @@
 
 | 脚本 | 用途与结果 | 什么时候使用 |
 | --- | --- | --- |
-| [Build-Distribution.ps1](Build-Distribution.ps1) | **完整分发总入口**：自动识别插件，发布宿主与独立插件、收集许可、打 ZIP、生成版本及 SHA256 信息并校验；提供 CompilerPath 时同时生成安装包 | 日常发布；VS Code 菜单和 CI 都调用它 |
-| [Get-DistributionPlugins.ps1](Get-DistributionPlugins.ps1) | 扫描 Plugins 一级子目录的 plugin.json 与同目录工程，校验路径和身份，不编译或加载 DLL | 完整分发的前置校验，在创建输出前完成 |
+| [Build-Distribution.ps1](Build-Distribution.ps1) | **发布软件**，自动识别插件、构建宿主和独立插件、收集许可、生成并校验 ZIP 与元数据，可同时生成安装包 | VS Code 菜单和 CI 共用 |
+| [Get-DistributionPlugins.ps1](Get-DistributionPlugins.ps1) | 扫描 Plugins 一级子目录，整包预检所有工程，单选只返回所选工程路径 | 软件和单插件发布共用 |
 | [Read-PluginManifest.ps1](Read-PluginManifest.ps1) | 读取文件或 ZIP 条目，预检清单身份、入口、协议版本和依赖声明 | 随包发现、独立构建和分发校验共用 |
+| [PluginPackagePolicy.ps1](PluginPackagePolicy.ps1) | 核对共享 SDK、ZIP 条目和插件载荷 | 单插件和整包静态验包共用，无需单独运行 |
+| [DistributionFiles.ps1](DistributionFiles.ps1) | 处理输出路径、比较文件清单、生成 SHA256SUMS | 发布与宿主隔离检查共用，无需单独运行 |
 | [Build-Installer.ps1](Build-Installer.ps1) | 把**已有且校验通过的分发 ZIP**编译成 setup.exe，附带 installer.json 来源信息及 SHA256SUMS；不运行生成的安装器 | 完整发布时自动调用；也可对已有 ZIP 单独生成安装包，无需重编宿主 |
-| [Build-Plugin.ps1](Build-Plugin.ps1) | 引用发布 SDK 独立构建插件，复制随包 MVVM 许可与插件自备 Licenses，输出 ZIP/.sha256 并拒绝共享 DLL 副本 | 不要求使用 MVVM；完整分发及宿主验证也调用 |
+| [Build-Plugin.ps1](Build-Plugin.ps1) | 交互选择或指定工程，引用发布 SDK 构建插件，收集许可并生成 ZIP 和 .sha256 | 单插件发布、完整分发及宿主验证共用 |
 | [Export-DependencyNotices.ps1](Export-DependencyNotices.ps1) | 根据宿主实际还原/发布依赖，收集第三方许可原文、NuGet 元数据和 dependencies.json；材料缺失则失败 | 完整分发自动调用，平时不用单独运行 |
 | [Generate-AppIcon.ps1](Generate-AppIcon.ps1) | 把 Artwork 中的图标母版导出为 PNG 和多尺寸 ICO，默认重写 TractorTool/Assets 中对应资源 | 更换应用图标后手动运行；普通构建直接使用已入库的图标，详见 [图标说明](../Artwork/README.md) |
 | [Get-InnoCompiler.ps1](Get-InnoCompiler.ps1) | 下载固定版本的 Inno Setup，校验 SHA256 和签名，以便携方式展开编译器，返回 ISCC.exe 路径 | 需要安装包时准备构建工具；VS Code 安装包选项和 CI 自动调用，ZIP 模式不需要 |
@@ -22,7 +24,7 @@
 
 ## 它们如何配合
 
-完整分发由 Build-Distribution 串联 Publish-Host、Export-DependencyNotices、Build-Plugin 和 Verify-Distribution；选择安装包时，菜单/CI 先用 Get-InnoCompiler 准备工具，再由 Build-Distribution 调用 Build-Installer。无需手动依次执行所有脚本。
+Build-Distribution 串联 Publish-Host、Export-DependencyNotices、Build-Plugin 和 Verify-Distribution。选择安装包时，它自动调用 Get-InnoCompiler 准备编译器，交给 Build-Installer 从已校验的 ZIP 构建安装包，合并产物后再校验整套文件。
 
 Generate-AppIcon 和 Verify-PluginHost 是独立的维护、验证入口，不在这条打包流程里。
 
@@ -43,25 +45,27 @@ Verify-PluginHost 按此顺序构建并运行 Core 检查、发布宿主、独�
 
 发布扫描 `Plugins` 的一级子目录，带 `plugin.json` 且同目录恰有一个 `.csproj` 即为随包插件，按目录名排序；工程和目录名称不限，ID 与版本读取插件清单。增删插件工程即可改变随包范围，无需额外名单。无清单的辅助目录不参与；不递归扫描 `bin/obj`、嵌套工程或仓库 `tests`。没有插件时只分发宿主。实验/测试插件应留在 `tests`，放入上述正式目录会自动随包发布。
 
-构建开始前拒绝清单同目录缺少工程或存在多个工程、链接路径、重复 ID 和无效身份；独立构建前后身份必须一致。`release.json.plugins` 保存本次实际组包名单，ZIP 校验和安装器使用该快照，不回读当前源码目录；校验同时拒绝重复记录与整包内未登记的插件文件。宿主哈希、共享 SDK 副本检查和安装器保留已有插件的规则不变。
+整包预检拒绝清单同目录缺少工程或存在多个工程、链接路径、重复 ID 和无效身份。插件构建前后身份必须一致。`release.json.plugins` 保存本次实际组包名单，ZIP 校验和安装器使用该快照，不回读当前源码目录。宿主文件新增、删除或内容变化都会中止分发。计划安装的 `Plugins/` 文件逐个与独立 ZIP 对账，拒绝重复记录和未登记的插件文件。
 
 ## 输出文件在哪里
 
-Build-Distribution 的输出目录结构如下；VS Code 菜单会自动使用新的 `artifacts/local-publish-日期时间-随机后缀/distribution`：
+Build-Distribution 默认输出到新的 `artifacts/local-publish-日期时间-随机后缀/distribution` 目录。
 
 ```text
 分发输出目录/
 ├─ assets/    最终产物：宿主 ZIP、插件 ZIP、版本信息、校验文件；可选 setup.exe
 ├─ layout/    含正式插件的完整宿主目录，也是宿主 ZIP 的组包来源
-└─ work/      插件构建和安装器编译的中间文件
+└─ work/      plugins/ 为各插件的中间产物，inno/ 和 installer/ 仅在需要时创建
 ```
 
-要分发时看 **assets**。单独运行 Build-Plugin，则在指定输出目录得到 `files/`、插件 ZIP 与 `.sha256`。Verify-PluginHost 的日志、隔离宿主和前后哈希位于 `artifacts/plugin-host-*`。安装包模式下载的编译工具在本次 `local-publish-*` 的 `inno/`，不进入发布包。
+要分发时看 **assets**。单独运行 Build-Plugin，在输出目录得到 `files/`、插件 ZIP 与 `.sha256`。Verify-PluginHost 的日志、隔离宿主和前后哈希位于 `artifacts/plugin-host-*`。编译器和中间文件不会进入发布包。
 
 ## 参数与边界
 
-- **Output**：输出位置；Build-Distribution、Build-Installer、Get-InnoCompiler 要求目录尚不存在，Publish-Host、Build-Plugin 要求新目录或空目录，不用已有安装目录作为构建输出。
-- **Project / HostSdkDir**：要打包的插件 `.csproj` / 已发布宿主目录。目标目录包含公开 SDK DLL 和宿主发布时生成的 `TractorTool.deps.json`。
+- **Kind**　Build-Distribution 默认只生成 ZIP 分发。`-Kind installer` 同时生成安装包，自动下载并验证指定版本的 Inno Setup。已有编译器可传 `-CompilerPath` 跳过下载，单独传此参数仍会生成安装包，不能和 `-Kind zip` 同用。
+- **Output**　Build-Distribution、Build-Installer、Get-InnoCompiler 要求目录尚不存在，Publish-Host、Build-Plugin 要求新目录或空目录。不要使用已有安装目录。
+- **SelectPlugin / Project**　二选一。前者从终端按编号选择，直接回车取消。后者直接指定仓内或仓外 `.csproj`。单选列表遇到坏清单时显示目录名，选中后才完整预检该插件。
+- **HostSdkDir**　可指定已有发布宿主，包含公开 SDK DLL、`TractorTool.deps.json` 和 `TractorTool.runtimeconfig.json`。省略时从当前源码发布到本次 `host/`。Build-Plugin 省略 Output 时自动使用本次 `plugin/`。
 - **AssetsDir / CompilerPath**：已有分发的 `assets` 目录 / Inno Setup 的 `ISCC.exe` 文件路径。
 - **ExpectedTag / ExpectedCommit**：Verify-Distribution 的可选 Release 身份校验；两项须同时提供，要求标签等于 `v` 加构建版本、源码提交相同、工作区干净，且包含安装器。普通本地包校验不要求这两项。
 - 分发使用 PowerShell 7.4+ 和 [global.json](../global.json) 指定的 .NET SDK。宿主版本默认来自 [Directory.Build.props](../Directory.Build.props)，插件版本来自各自 plugin.json；菜单不用每次填写版本。
@@ -72,7 +76,9 @@ Build-Plugin 从目标宿主的 `TractorTool.deps.json` 读取 Avalonia 版本�
 
 Build-Plugin 不要求 CommunityToolkit.Mvvm。仅在输出实际包含该 DLL 时，从唯一还原版本复制许可和第三方通知；元数据或原文缺失仍拒绝打包。插件自备 `Licenses/` 始终保留，其他私有 NuGet/原生库的许可由插件作者维护，脚本不声称自动收集全部许可。宿主依赖许可由 Export-DependencyNotices 负责。Verify-PluginHost 使用不依赖 MVVM 的 IndependentPlugin 走同一个打包入口，再验证宿主装载。
 
-[Read-PluginManifest](Read-PluginManifest.ps1) 在解码前按文件或 ZIP 条目的展开字节数限制清单大小，检查重复字段、身份、入口相对路径、API 与 UI API 版本及依赖能力下限。构建前允许入口 DLL 尚未生成，构建后和 ZIP 校验均要求根目录的 `plugin.json` 名称大小写准确且入口 DLL 存在。
+[Read-PluginManifest](Read-PluginManifest.ps1) 限制清单解码前的字节数，检查重复字段、身份、入口路径、协议与依赖能力、依赖版本和重复 RID。完整分发要求支持 `windows` 或 `win-x64`。单插件以发布 SDK 的 RID 为准，缺省为 `win-x64`。
+
+收集许可后检查实际插件 ZIP，通过才生成正式文件名和摘要。根目录必须包含大小写准确的 `plugin.json`，声明的入口 DLL 必须位于包内对应路径。插件 ZIP 最多 5000 项，压缩包和展开总量各不超过 256 MiB，路径最多 240 字符、32 段。整包本身不受插件配额限制。静态预检不加载代码，完整下载资料、程序集元数据和运行兼容性仍由宿主检查。
 
 脚本可独立运行，无需加载 Core。[分发夹具](../tests/DistributionPluginsChecks.ps1) 与 [Core 检查](../tests/TractorTool.Checks/PluginManagementChecks.cs) 复用同一份清单验证编码、大小和身份边界。升级 API 时同步核对[宿主兼容规则](../TractorTool.Core/Plugins/PluginManifest.cs)，分发夹具从 Contracts 和 UI 源码核对两个版本上限。
 

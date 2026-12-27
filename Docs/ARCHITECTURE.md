@@ -348,11 +348,15 @@ UI 选型、参考源码与历史比较归[参考调研](PROJECT_HISTORY.md#ui-r
 
 随包插件从仓库 `Plugins` 一级子目录自动发现，以同目录 `plugin.json` 和唯一 `.csproj` 识别，不维护额外名单或按名称/数量写分支；预检后从各插件清单取得身份，构建结果写入 `release.json.plugins`。产物校验和安装器消费本次快照，不依赖后来修改的源码目录；扫描边界见[脚本说明](../scripts/README.md#随包插件自动识别)。
 
-发现、独立构建和成品 ZIP 校验共用 [PowerShell 清单预检](../scripts/Read-PluginManifest.ps1)，无需加载 Core 或插件程序集。构建输出和成品 ZIP 均须包含名称准确的根清单和声明的入口 DLL。宿主和脚本使用[同一份独立插件清单](../tests/IndependentPlugin/plugin.json)生成正反用例，核对读取边界。
+单插件发布直接调用 [Build-Plugin](../scripts/Build-Plugin.ps1)，按终端选择或明确的工程路径构建。菜单只读取候选名称，完整预检仅针对所选插件。未指定 SDK 时先发布当前源码的纯宿主，明确指定的发布 SDK 可单独复用。单插件发布不触发整包、安装器或框架回归。
+
+发现、独立构建和成品校验共用 [PowerShell 清单预检](../scripts/Read-PluginManifest.ps1)。独立打包在收集许可后与整包共用 [ZIP 验包规则](../scripts/PluginPackagePolicy.ps1)，不加载 Core 或插件程序集。宿主和脚本使用[同一份独立插件清单](../tests/IndependentPlugin/plugin.json)生成正反用例，核对读取边界。完整安装与加载校验仍归 Core。
+
+[宿主文件清单](../scripts/DistributionFiles.ps1)比较构建前后的全部相对路径及 SHA256。整包复用生成 `files.json` 的清点结果，另核对发布元数据和每个随包插件的独立 ZIP。离屏检查仅允许新增预先清点的机制插件文件。
 
 产物包含 ZIP、哈希、版本/源码和逐文件清单。宿主第三方许可按实际还原/发布依赖收集，材料缺失即失败；插件打包仅自动补齐实际随包的 MVVM 许可并保留作者提供的 Licenses，其他私有库许可由作者维护，详见[脚本边界](../scripts/README.md#插件打包的现有适用范围)。
 
-[Verify-Distribution](../scripts/Verify-Distribution.ps1) 静态核对路径、内容、版本及各包一致性；安装器及元数据须成对匹配源 ZIP。哈希/静态检查不等于运行验收，ZIP 仅解压到新目录。
+本地与 CI 通过 `Build-Distribution -Kind installer` 请求安装包，由脚本准备编译器或复用指定的 ISCC。分发和安装器共用 `SHA256SUMS` 生成逻辑。[Verify-Distribution](../scripts/Verify-Distribution.ps1) 分别核对安装器输入、合并后的成品和发布作业下载的附件。安装器及元数据须成对匹配源 ZIP。静态检查不能代替运行验收，ZIP 仅解压到新目录。
 
 [Build-Installer](../scripts/Build-Installer.ps1) 从已校验 ZIP 快照生成精确文件列表。安装器在写入第一个宿主文件前，记录源 ZIP 摘要及是否需要初始化 Plugins。同一安装器重跑可继续首次安装；保留 Plugins 的安装亦沿用原选择。`.plugin-seed` 在收尾前阻止宿主启动。安装器拒绝接管无关目录、链接及数字版本降级。卸载保留插件和应用数据。
 
