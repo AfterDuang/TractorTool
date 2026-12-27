@@ -39,11 +39,6 @@ if ($checksums.ContainsKey('installer.json')) {
         $installer.sourceSha256 -ne $checksums[$release.archive] -or $installer.sourceCommit -ne $release.sourceCommit -or
         $installer.sourceDirty -ne $release.sourceDirty) { throw '安装器来源与 ZIP 分发不一致。' }
 }
-function Read-ZipText($Entry) {
-    if (!$Entry) { throw 'ZIP 缺少必要文件。' }
-    $reader = [IO.StreamReader]::new($Entry.Open())
-    try { $reader.ReadToEnd() } finally { $reader.Dispose() }
-}
 function Assert-NoExternalPackages($Inventory, $Manifests, [string]$Runtime, $HostDependencies) {
     # A plugin can reference a package whose download recipe is supplied by a different plugin.
     $requirements = @{}
@@ -116,6 +111,12 @@ function Assert-NoExternalPackages($Inventory, $Manifests, [string]$Runtime, $Ho
 $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $root $release.archive))
 try {
     $entries = Get-ZipFiles $zip "$($release.bundleDirectory)/"
+    # Older distributions predate the project's license declaration.
+    $licensed = $null -ne $release.projectLicense
+    if ($licensed) {
+        if ($release.projectLicense -cne 'MPL-2.0') { throw '不支持的项目许可声明。' }
+        Assert-ProjectLicense $entries
+    }
     $hostConfig = Read-ZipText $entries['TractorTool.runtimeconfig.json'] | ConvertFrom-Json -AsHashtable
     $hostDeps = Read-ZipText $entries['TractorTool.deps.json'] | ConvertFrom-Json -AsHashtable
     $sdkPolicy = Get-PluginSdkAssemblyPolicy $hostConfig $hostDeps
@@ -146,6 +147,11 @@ try {
         if (!$checksums.ContainsKey($plugin.archive)) { throw '插件 ZIP 未登记。' }
         $checked = Read-PluginArchive (Join-Path $root $plugin.archive) $plugin $sdkPolicy $release.runtime $listed
         $prefix = "$($plugin.path)/"
+        if ($licensed) {
+            foreach ($notice in 'TractorTool-LICENSE.txt', 'TractorTool-SOURCE.txt') {
+                if ($listed["$prefix$notice"] -ne $listed[$notice]) { throw "插件许可材料与宿主不一致：$prefix$notice" }
+            }
+        }
         if (@($listed.Keys | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) }).Count -ne $checked.FileCount) {
             throw '整包与独立插件文件数量不一致。'
         }

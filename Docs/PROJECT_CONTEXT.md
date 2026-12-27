@@ -4,7 +4,9 @@
 
 ## 1. 当前工作
 
-**发布维护**　基于 `Dev / 9299db6`。[E191](PROJECT_HISTORY.md#evidence-local-publish-entry) 增加单插件选择，仓外构建仍可指定工程和 SDK。[E192](PROJECT_HISTORY.md#evidence-plugin-archive-policy) 统一 ZIP 校验并检查宿主文件增删。[E193](PROJECT_HISTORY.md#evidence-distribution-entry) 统一 [VS Code](../.vscode/tasks.json) 与 CI 的分发入口，保留安装器输入、最终成品及发布前校验。隔离结果与待验项见[开发台账](DEVELOPMENT.md#current-status)。
+**项目许可**　[E194](PROJECT_HISTORY.md#evidence-mpl-distribution) 基于 `Dev / cf442fb`。宿主和官方插件统一附 [MPL-2.0](../LICENSE) 全文与[源码获取说明](../TractorTool-SOURCE.txt)，仓外插件保留作者的授权。隔离结果与待验项见[开发台账](DEVELOPMENT.md#current-status)。
+
+**发布维护**　`cf442fb` 已合入 [E191](PROJECT_HISTORY.md#evidence-local-publish-entry) 的单插件选择、[E192](PROJECT_HISTORY.md#evidence-plugin-archive-policy) 的 ZIP 校验和宿主文件增删检查，以及 [E193](PROJECT_HISTORY.md#evidence-distribution-entry) 的本地与 CI 统一分发入口。仓外构建仍可指定工程和 SDK。
 
 **清单读取**　[E190](PROJECT_HISTORY.md#evidence-manifest-readers) 接续 E189（`Dev / 1283c88`）。变更清单规则时同时核对 [ManifestValidator](../TractorTool.Core/Plugins/PluginManifest.cs) 与 [打包预检](../scripts/Read-PluginManifest.ps1)。两边共用独立插件样本，历史清理仍只检查版本归属。
 

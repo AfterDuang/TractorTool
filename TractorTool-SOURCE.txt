@@ -1,0 +1,29 @@
+TractorTool · 源码与许可
+SPDX-License-Identifier: MPL-2.0
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+除另有标注外，TractorTool 自有源码（宿主、Core、Contracts、UI、官方插件、
+构建脚本和测试）采用 Mozilla Public License 2.0。许可全文在源码仓库的
+LICENSE 或发行包的 TractorTool-LICENSE.txt 中。
+
+获取本版本源码
+
+1. 官方发布页 https://github.com/AfterDuang/TractorTool/releases
+   打开下载本包的那一条 Release，选择 Source code (zip) 获取对应源码。
+   独立插件源码在 Plugins/ 下，可按 plugin.json 的 id 查找。插件版本与
+   软件版本独立，不能用插件版本推断 Release 标签。
+2. 完整分发包另有 release.json。对于官方干净构建，可在以下仓库按
+   sourceCommit 查找对应提交并下载源码。
+   https://github.com/AfterDuang/TractorTool
+3. 本地构建、修改版或非官方分发，请使用分发者随包提供的对应源码或
+   获取地址。sourceDirty 为 true 时，仅凭提交号无法还原本次构建。
+
+向他人分发二进制时，请按 MPL-2.0 提供受该许可覆盖的对应源码，并告知
+接收者获取方式。修改版需提供包含实际修改的源码。
+
+第三方组件、图标、字体及外部工具遵循各自许可。请参阅随包提供的
+THIRD-PARTY-NOTICES.md、插件 NOTICE.md 及相关许可文件。此代码许可不
+授予使用 TractorTool 名称或标识进行官方背书的权利。

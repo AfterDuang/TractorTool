@@ -61,6 +61,24 @@ function Get-ZipHash($Entry) {
     try { [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) } finally { $stream.Dispose() }
 }
 
+function Read-ZipText($Entry) {
+    if (!$Entry) { throw 'ZIP 缺少必要文件。' }
+    $reader = [IO.StreamReader]::new($Entry.Open())
+    try { $reader.ReadToEnd() } finally { $reader.Dispose() }
+}
+
+function Assert-ProjectLicense($Files) {
+    $license = $Files['TractorTool-LICENSE.txt']
+    $source = $Files['TractorTool-SOURCE.txt']
+    # SHA256 of the unmodified https://www.mozilla.org/media/MPL/2.0/index.txt (LF).
+    if (!$license -or (Get-ZipHash $license) -cne '3F3D9E0024B1921B067D6F7F88DEB4A60CBE7A78E76C64E3F1D7FC3B779B9D04') {
+        throw '缺少或无效的 TractorTool-LICENSE.txt。'
+    }
+    if (!$source -or !(Read-ZipText $source).Contains('https://github.com/AfterDuang/TractorTool/releases')) {
+        throw '缺少或无效的 TractorTool-SOURCE.txt。'
+    }
+}
+
 # The host bundle and plugin ZIPs share path rules. Only plugin ZIPs go through PluginFiles.Extract.
 function Get-ZipFiles($Archive, [string]$Prefix, [switch]$Plugin) {
     $result = @{}
@@ -96,11 +114,12 @@ function Get-ZipFiles($Archive, [string]$Prefix, [switch]$Plugin) {
     return $result
 }
 
-function Read-PluginArchive([string]$Path, $Expected, $SdkPolicy, [string]$Runtime, [hashtable]$Inventory) {
+function Read-PluginArchive([string]$Path, $Expected, $SdkPolicy, [string]$Runtime, [hashtable]$Inventory, [switch]$RequireProjectLicense) {
     if ([IO.FileInfo]::new($Path).Length -gt 256MB) { throw '插件 ZIP 不能超过 256 MiB。' }
     $zip = [IO.Compression.ZipFile]::OpenRead($Path)
     try {
         $files = Get-ZipFiles $zip '' -Plugin
+        if ($RequireProjectLicense) { Assert-ProjectLicense $files }
         if ($files['plugin.json'].FullName -cne 'plugin.json') { throw '插件 ZIP 根目录必须包含 plugin.json。' }
         $manifest = & (Join-Path $PSScriptRoot 'Read-PluginManifest.ps1') -Entry $files['plugin.json'] -TargetRuntime $Runtime
         if ($manifest.Id -cne $Expected.Id -or $manifest.Version -cne $Expected.Version) { throw '插件清单与预期的 ID 或版本不一致。' }

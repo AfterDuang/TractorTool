@@ -86,6 +86,13 @@ if (Test-Path -LiteralPath $privateLicenses) {
     New-Item -ItemType Directory -Path $licenses -Force | Out-Null
     Get-ChildItem -LiteralPath $privateLicenses -Force | Copy-Item -Destination $licenses -Recurse -Force
 }
+# Only direct projects in this repository's Plugins directory are official plugins.
+# An external project may use the same SDK with its own license.
+$official = (Split-Path $projectRoot) -eq (Join-Path $repo 'Plugins')
+if ($official) {
+    [IO.File]::Copy((Join-Path $repo 'LICENSE'), (Join-Path $files 'TractorTool-LICENSE.txt'))
+    [IO.File]::Copy((Join-Path $repo 'TractorTool-SOURCE.txt'), (Join-Path $files 'TractorTool-SOURCE.txt'))
+}
 # CreateFromDirectory can follow links without preserving them in the ZIP.
 if (Get-ChildItem -LiteralPath $files -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1) {
     throw '插件构建输出不能包含链接。'
@@ -94,7 +101,7 @@ $archive = Join-Path $destination "$($manifest.id)-$($manifest.version).zip"
 $temporary = "$archive.partial"
 try {
     [IO.Compression.ZipFile]::CreateFromDirectory($files, $temporary)
-    $checked = Read-PluginArchive $temporary $manifest $sdkPolicy $runtime
+    $checked = Read-PluginArchive $temporary $manifest $sdkPolicy $runtime -RequireProjectLicense:$official
     if ($checked.Manifest.AvaloniaVersion -cne $hostAvaloniaVersion) { throw '构建输出与目标宿主的 Avalonia 版本不一致。' }
     if ($null -ne $hostFiles) { Assert-HostFilesUnchanged $hostFiles @(Get-DistributionFiles $HostSdkDir) }
     [IO.File]::Move($temporary, $archive)

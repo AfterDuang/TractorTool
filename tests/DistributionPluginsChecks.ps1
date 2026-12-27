@@ -48,7 +48,7 @@ function Test-ManifestReaders([byte[]]$Bytes, [string]$Rejection) {
     } finally { $zip.Dispose() }
 }
 function New-DistributionFixture([string]$Name, [int]$Count, [switch]$Duplicate, [switch]$Unlisted, [switch]$MisCasedId,
-    [string]$ManifestName = 'plugin.json', [switch]$MissingEntry,
+    [string]$ManifestName = 'plugin.json', [switch]$MissingEntry, [hashtable]$ProjectFiles = @{},
     [hashtable]$Dependencies = @{}, [string[]]$ExtraPaths = @(), [string[]]$HostNativeFiles = @(), [string]$ApiVersion = '1.8',
     [hashtable]$PythonEnvironments = @{}, [hashtable]$PythonInputs = @{},
     [hashtable]$NodeEnvironments = @{}, [hashtable]$NodeInputs = @{}) {
@@ -72,10 +72,12 @@ function New-DistributionFixture([string]$Name, [int]$Count, [switch]$Duplicate,
     foreach ($file in @(($sdkNames | ForEach-Object { "$_.dll" })) + @('TractorTool.exe', 'THIRD-PARTY-NOTICES.md', 'Licenses/dependencies.json')) {
         Set-Content -LiteralPath (Join-Path $layout $file) -Value 'Static fixture, not executable.'
     }
-    foreach ($relative in $ExtraPaths) {
+    foreach ($relative in $ExtraPaths + @($ProjectFiles.Keys)) {
         $file = Join-Path $layout $relative
         New-Item -ItemType Directory -Path (Split-Path $file) -Force | Out-Null
-        [IO.File]::WriteAllText($file, 'Fixture payload')
+        if ($ProjectFiles.ContainsKey($relative)) {
+            Copy-Item -LiteralPath (Join-Path $repo $ProjectFiles[$relative]) -Destination $file
+        } else { [IO.File]::WriteAllText($file, 'Fixture payload') }
     }
     $records = @()
     for ($i = 0; $i -lt $Count; $i++) {
@@ -107,7 +109,9 @@ function New-DistributionFixture([string]$Name, [int]$Count, [switch]$Duplicate,
         New-Item -ItemType Directory -Path (Join-Path $layout 'Plugins/Extra/1.0.0') | Out-Null
         Set-Content -LiteralPath (Join-Path $layout 'Plugins/Extra/1.0.0/extra.txt') -Value 'Not declared.'
     }
-    Write-Json (Join-Path $assets 'release.json') @{ version = '0.1.0'; runtime = 'win-x64'; archive = 'Bundle.zip'; bundleDirectory = 'Bundle'; plugins = $records }
+    $release = @{ version = '0.1.0'; runtime = 'win-x64'; archive = 'Bundle.zip'; bundleDirectory = 'Bundle'; plugins = $records }
+    if ($ProjectFiles.Count) { $release.projectLicense = 'MPL-2.0' }
+    Write-Json (Join-Path $assets 'release.json') $release
     Copy-Item -LiteralPath (Join-Path $assets 'release.json') -Destination $layout
     Write-Json (Join-Path $layout 'files.json') @(Get-DistributionFiles $layout)
     [IO.Compression.ZipFile]::CreateFromDirectory($layout, (Join-Path $assets 'Bundle.zip'), [IO.Compression.CompressionLevel]::Optimal, $true)
@@ -246,6 +250,24 @@ try {
     Expect-Rejection { & $verify -AssetsDir (New-DistributionFixture 'manifest-name' 1 -ManifestName 'Plugin.json') } '根目录必须包含 plugin.json'
     Expect-Rejection { & $verify -AssetsDir (New-DistributionFixture 'missing-entry' 1 -MissingEntry) } '缺少入口程序集'
     Expect-Rejection { & $verify -AssetsDir (New-DistributionFixture 'license-sdk' 1 -ExtraPaths 'Plugins/Example.Plugin0/1.2.3/Licenses/Avalonia.Controls.dll') } '共享程序集'
+    # Omit each file before creating both ZIPs and their checksums, so only the license rule can reject the package.
+    $projectFiles = @{
+        'TractorTool-LICENSE.txt' = 'LICENSE'
+        'TractorTool-SOURCE.txt' = 'TractorTool-SOURCE.txt'
+        'Plugins/Example.Plugin0/1.2.3/TractorTool-LICENSE.txt' = 'LICENSE'
+        'Plugins/Example.Plugin0/1.2.3/TractorTool-SOURCE.txt' = 'TractorTool-SOURCE.txt'
+    }
+    & $verify -AssetsDir (New-DistributionFixture 'mpl' 1 -ProjectFiles $projectFiles)
+    foreach ($missing in $projectFiles.Keys) {
+        $remaining = $projectFiles.Clone()
+        $remaining.Remove($missing)
+        $assets = New-DistributionFixture ('mpl-missing-' + $missing.Replace('/', '-')) 1 -ProjectFiles $remaining
+        Expect-Rejection { & $verify -AssetsDir $assets } ([IO.Path]::GetFileName($missing))
+    }
+    $mismatched = $projectFiles.Clone()
+    $mismatched['TractorTool-LICENSE.txt'] = 'TractorTool-SOURCE.txt'
+    $mismatched['Plugins/Example.Plugin0/1.2.3/TractorTool-LICENSE.txt'] = 'TractorTool-SOURCE.txt'
+    Expect-Rejection { & $verify -AssetsDir (New-DistributionFixture 'mpl-invalid' 1 -ProjectFiles $mismatched) } 'TractorTool-LICENSE.txt'
     # The first plugin references a recipe supplied by the second. The third requires a different version.
     $tools = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     $tools.Add('PSObject', @{ pAtH = 'upstream\bin\custom-probe.exe' })

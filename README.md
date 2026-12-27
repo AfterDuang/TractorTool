@@ -5,7 +5,7 @@
 <h1 align="center">TractorTool</h1>
 
 <p align="center">插件驱动的桌面工具箱，让工具各司其职。</p>
-<p align="center">Windows 优先 · .NET 10 · Avalonia · MVVM</p>
+<p align="center">Windows 优先 · .NET 10 · Avalonia · MVVM · <a href="LICENSE">MPL-2.0</a></p>
 
 [框架能力](#框架能力) · [开始使用](#开始使用) · [从源码开发](#从源码开发) · [框架结构](#设计与结构) · [插件开发](Docs/PLUGIN_DEVELOPMENT.md) · [项目文档](Docs/README.md)
 
@@ -42,6 +42,8 @@ TractorTool 将工具业务放在独立插件中，由精干的宿主统一提�
 | `TractorTool-<版本>-win-x64.zip` | 解压到可写的新目录，运行其中的 `TractorTool.exe` |
 | `TractorTool.<插件名>-<版本>.zip` | 单独安装或更新插件 |
 | `SHA256SUMS` | 核对发布文件的 SHA256；不等同于发布者签名 |
+
+新构建的宿主、安装器安装目录和每个官方插件 ZIP 都包含 `TractorTool-LICENSE.txt` 与 `TractorTool-SOURCE.txt`。获取对应源码时，请在下载该附件的 Release 中选择 **Source code (zip)**。插件版本与软件版本独立。
 
 **关闭窗口会隐藏到托盘。** 要重启、安装升级或卸载，请从托盘菜单或“设置 → 通用设置 → 关于软件”显式退出。
 
@@ -202,6 +204,8 @@ TractorTool/
 ├─ packaging/                                  安装器、分发说明与许可资料
 ├─ .github/workflows/                          调用统一脚本的 CI 与标签发布流程
 ├─ Docs/                                       需求、架构、接入规范与开发验收文档
+├─ LICENSE                                     MPL-2.0 许可全文
+├─ TractorTool-SOURCE.txt                      自有代码许可范围与对应源码获取方式
 ├─ TractorTool.slnx                            解决方案与工程分组
 ├─ Directory.Build.props                       公共构建属性与默认产品版本
 ├─ Directory.Packages.props                    框架 NuGet 包版本与 Avalonia 编译基线
@@ -245,6 +249,8 @@ TractorTool/
 
 ## 许可与致谢
 
-本仓库尚未附带自身代码的 `LICENSE`。
+除另有标注外，TractorTool 的自有源码采用 [Mozilla Public License 2.0（MPL-2.0）](LICENSE)，包括宿主、Core、Contracts、UI、官方插件、构建脚本和测试。许可声明和源码获取方式见 [TractorTool-SOURCE.txt](TractorTool-SOURCE.txt)。
 
-第三方组件、图标和外部工具的来源及许可见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)；分发包和各插件也携带各自的许可材料。第三方声明不替代本项目自身的授权。
+允许商用和修改。对外分发二进制时，须按 MPL-2.0 向接收者提供受其覆盖的对应源码（含修改）并说明获取方式。仅通过公开 SDK 独立开发、未包含本项目受许可代码的插件，可由作者自行选择许可。详见 [Mozilla 官方 FAQ](https://www.mozilla.org/en-US/MPL/2.0/FAQ/)。
+
+第三方组件、字体、图标及外部工具保留各自许可，详见 [第三方声明](THIRD-PARTY-NOTICES.md) 和插件随附材料。代码许可不授予使用 TractorTool 名称或标识进行官方背书的权利。

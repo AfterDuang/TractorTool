@@ -8,9 +8,13 @@
 
 ## 1. 当前状态
 
-**Dev · 发布维护**　基于 `9299db6`。[E191](PROJECT_HISTORY.md#evidence-local-publish-entry) 增加单插件选择，[E192](PROJECT_HISTORY.md#evidence-plugin-archive-policy) 统一插件 ZIP 校验并核对宿主文件增删，[E193](PROJECT_HISTORY.md#evidence-distribution-entry) 让 VS Code 和 CI 共用安装包入口、输出路径规则和摘要生成逻辑。版本及公开 SDK 未变。
+**项目许可**　[E194](PROJECT_HISTORY.md#evidence-mpl-distribution) 基于 `cf442fb`。自有源码采用 [MPL-2.0](../LICENSE)。宿主、安装器载荷及官方插件 ZIP 均附许可全文和[源码获取说明](../TractorTool-SOURCE.txt)。第三方材料保留原许可，仓外工程自行授权。已发布版本不变。
 
-**本轮隔离回归**　Core 474/474、发布宿主离屏集成 126/126，235 个宿主文件不变。分发夹具、许可目录夹带共享 DLL 的拒绝用例、剪贴板历史独立打包与摘要核对通过。纯 ZIP 和含安装器的本地分发均通过静态校验（482 个文件、6 个插件）。用户另通过 VS Code 任务打包视频导出插件，ZIP 摘要、清单和入口文件核对通过。NuGet 漏洞数据访问被拒，出现 NU1900。未启动真实应用、运行成品安装器或执行远端 CI。
+**E194 隔离分发回归**　含安装器的分发构建与静态校验通过（496 个文件、6 个插件）。许可缺失及原文损坏用例、视频导出独立打包、仓外插件自带许可用例通过。已比对 ZIP 与安装器输入，未运行安装器、应用、Core、离屏集成或远端 CI。NuGet 漏洞数据访问被拒，出现 NU1900。
+
+**Dev · 发布维护**　已提交至 `cf442fb`。[E191](PROJECT_HISTORY.md#evidence-local-publish-entry) 增加单插件选择，[E192](PROJECT_HISTORY.md#evidence-plugin-archive-policy) 统一插件 ZIP 校验并核对宿主文件增删，[E193](PROJECT_HISTORY.md#evidence-distribution-entry) 让 VS Code 和 CI 共用安装包入口、输出路径规则和摘要生成逻辑。版本及公开 SDK 未变。
+
+**E191–E193 隔离回归**　Core 474/474、发布宿主离屏集成 126/126，235 个宿主文件不变。分发夹具、许可目录夹带共享 DLL 的拒绝用例、剪贴板历史独立打包与摘要核对通过。纯 ZIP 和含安装器的本地分发均通过静态校验（482 个文件、6 个插件）。用户另通过 VS Code 任务打包视频导出插件，ZIP 摘要、清单和入口文件核对通过。NuGet 漏洞数据访问被拒，出现 NU1900。未启动真实应用、运行成品安装器或执行远端 CI。
 
 **Dev 启动、迁移与清单优化**　基于 `6bd76cf`。[E189](PROJECT_HISTORY.md#evidence-startup-migration-scans) 在插件发现后重建引用，按批保存加载结果，迁移重建时仅清点当前环境。[E190](PROJECT_HISTORY.md#evidence-manifest-readers) 统一目录、ZIP 与历史清理的清单读取规则，打包检查清单名称及入口 DLL。产品版本、公开 SDK 和磁盘格式未变。
 
@@ -47,7 +51,7 @@
 | 日志 | INFO 绿/WARNING 黄/ERROR 红；筛选、复制、暂停、折叠详情，旧上新下、底部跟随，上翻不拉回。“已读”确认点击时全部错误，新错误再提醒。内存 300 条，普通导航不记录 |
 | M5 日志保留 | 10 MiB 分段，UTC 跨日/大小滚动，14 天、最多 20 文件/100 MiB；只清理顶层宿主日志，失败警告后继续。单条磁盘记录 64 KiB，完整原文保留在内存窗口 |
 | M5 数据迁移 | 设置安排/重试/取消；启动先复制 Config/Data/Packages/Logs、hash 校验、持久化源清理清单及原子切换，再重绑回退记录并清理旧 Config/Data/Packages/Logs/Cache；未知根项/bootstrap/锁保留。确认自定义目录删除且无迁移时恢复默认初始化，不重建自定义根。启动/迁移/失败共用唯一主窗口 |
-| M5 分发 | 随包工程从 Plugins 一级子目录自动识别，ID/版本读取 plugin.json。生成宿主 ZIP、独立插件 ZIP、SHA256SUMS、版本/源码和文件清单，按实际依赖收集宿主许可。本地与 CI 共用打包脚本。标签经独立校验后公开 Release，普通 CI 上传构建产物 |
+| M5 分发 | 随包工程从 Plugins 一级子目录自动识别，ID/版本读取 plugin.json。生成宿主 ZIP、独立插件 ZIP、SHA256SUMS、版本/源码和文件清单。新分发声明 projectLicense，校验宿主和官方插件的 MPL-2.0 原文与源码说明，另按实际依赖收集宿主第三方许可。本地与 CI 共用打包脚本。标签经独立校验后公开 Release，普通 CI 上传构建产物 |
 | M5 安装器 | Inno Setup 6.7.3，当前用户可写目录；从已校验 ZIP 编译，首次附带插件、升级保留现有 Plugins，卸载保留插件及应用数据。首个文件写入前登记安装事务，同包可在原目录恢复。 |
 | 插件打包边界 | Build-Plugin 支持无 MVVM 的插件；仅随包包含 MVVM DLL 时复制对应许可，缺失仍失败；保留插件自备 Licenses。其他私有库许可由作者维护，不声称全部自动收集；宿主验证也复用该打包入口 |
 | DLL 运行库 | 保留 GitHub 单 ZIP，新增固定 HTTPS ZIP/wheel 与精确文件映射；多归档全部校验后一次提交，schema 4 保存完整配方与载荷摘要，旧 schema 1–3 兼容。宿主负责安装、完整性及占用保护，插件自行加载。实现及验证边界见 [E158](PROJECT_HISTORY.md#evidence-native-upstream-archives) |
@@ -147,7 +151,7 @@ SDK 版本由根 global.json 与 CI 共用。ZIP 只解压到新目录，不覆�
 
 ### 本地产物与正式发布
 
-**E193 本地验证产物**　含安装器的分发位于 `artifacts/e193install/assets/`。纯 ZIP 和单插件的独立目录见 [E193](PROJECT_HISTORY.md#evidence-distribution-entry)。这些产物使用当前工作区，版本沿用 2.0.2，`sourceDirty=true` 的分发不能用于标签发布。
+**E194 本地验证产物**　含安装器的分发位于 `artifacts/e194-mpl/assets/`，单独打包的视频导出插件位于 `artifacts/e194-independent/official/`。软件版本沿用 2.0.2，`sourceDirty=true` 的分发不能用于标签发布。上轮产物见 [E193](PROJECT_HISTORY.md#evidence-distribution-entry)。
 
 #### 2.0.1 发布
 

@@ -1,3 +1,5 @@
+# Preserve Mozilla's MPL-2.0 text across checkouts for archive verification.
+/LICENSE text eol=lf
 # Preserve the upstream rich-text license byte-for-byte, including its formatting.
 Plugins/TractorTool.Plugins.ClipboardHistory/Licenses/WindowsSDK.rtf binary
 # Plugin declarations hash these locked build inputs; preserve bytes across Windows/Linux checkouts.

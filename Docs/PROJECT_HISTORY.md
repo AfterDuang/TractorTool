@@ -14,6 +14,7 @@
 
 | 阶段 | 记录 |
 | --- | --- |
+| 分发 | [E194 · MPL-2.0 许可与源码说明（2026-12-27）](#evidence-mpl-distribution) |
 | 分发 | [E193 · 本地与 CI 分发入口（2026-12-27）](#evidence-distribution-entry) |
 | 分发 | [E192 · 插件 ZIP 与宿主文件清单（2026-12-27）](#evidence-plugin-archive-policy) |
 | 分发 | [E191 · 本地发布入口（2026-12-27）](#evidence-local-publish-entry) |
@@ -231,6 +232,18 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 证据目录为 `artifacts/e119-video-icon`。首次构建因 Tee-Object 的相对日志路径随脚本 Push-Location 改变而未完成打包；改用绝对日志路径、另一个新输出目录后，Build-Plugin.ps1 引用 E117 发布 SDK 独立构建成功，build.log 记录 0 警告/0 错误。交付 `package/TractorTool.VideoExport-0.5.7.zip`；static-checks.json 核对 ZIP 11 文件、根清单、资源/许可、SHA256 和无共享 DLL 副本，380 个 SDK 原文件哈希未变。ZIP SHA256 为 `0C2BD634BF8DCF8F8AE6CFDA3A29C1174707C4A3501BE187B424C02B81B53036`。
 
 已查看 icon-preview.png 的浅深背景 24/32 像素素材，轮廓可辨且无裁切；未运行应用、检查程序、媒体处理或 UI 自动化，未安装更新/改用户数据/重建整包。真实导航与设置图标仍由用户确认；保留剪贴板插件和 IDE 并行修改。
+
+<a id="evidence-mpl-distribution"></a>
+
+## E194 MPL-2.0 许可与源码说明（2026-12-27）
+
+基于 `Dev / cf442fb`。仓库 [LICENSE](../LICENSE) 保留 [Mozilla 官方原文](https://www.mozilla.org/media/MPL/2.0/index.txt) 和 LF 换行。发行包使用 `TractorTool-LICENSE.txt`、`TractorTool-SOURCE.txt`，避免和外部依赖的通用 LICENSE 文件重名。新分发在 release.json 中声明 projectLicense，旧包沿用原有校验。子代理静态复核未发现阻塞项。
+
+- `./tests/DistributionPluginsChecks.ps1` 通过。分别移除宿主或插件的两份材料并更新摘要，四种缺件及无效许可原文均被拒绝。见 `artifacts/e194-fixtures.txt`。
+- `./scripts/Build-Distribution.ps1 -Output ./artifacts/e194-mpl -Kind installer` 与成品静态校验通过，496 个文件、6 个插件。比对整包宿主、内置插件、6 个独立 ZIP 和安装器载荷，两份材料均与仓库逐字节一致，已核对 Payload.iss。见 `artifacts/e194-install.txt`、`artifacts/e194-verified.txt`。
+- 在 `artifacts/e194-independent/` 发布宿主 SDK 后单独打包视频导出 1.1.0 和独立工程样本。前者包含两份项目材料，后者仅保留作者自带的许可。见 `artifacts/e194-single.txt`。
+
+NuGet 漏洞数据访问被拒（NU1900），构建成功。未运行成品安装器、应用或远端 CI，未发布。
 
 <a id="evidence-distribution-entry"></a>
 

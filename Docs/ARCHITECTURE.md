@@ -354,7 +354,9 @@ UI 选型、参考源码与历史比较归[参考调研](PROJECT_HISTORY.md#ui-r
 
 [宿主文件清单](../scripts/DistributionFiles.ps1)比较构建前后的全部相对路径及 SHA256。整包复用生成 `files.json` 的清点结果，另核对发布元数据和每个随包插件的独立 ZIP。离屏检查仅允许新增预先清点的机制插件文件。
 
-产物包含 ZIP、哈希、版本/源码和逐文件清单。宿主第三方许可按实际还原/发布依赖收集，材料缺失即失败；插件打包仅自动补齐实际随包的 MVVM 许可并保留作者提供的 Licenses，其他私有库许可由作者维护，详见[脚本边界](../scripts/README.md#插件打包的现有适用范围)。
+自有代码采用 [MPL-2.0](../LICENSE)。[宿主工程](../TractorTool/TractorTool.csproj)和 [Build-Plugin](../scripts/Build-Plugin.ps1) 分别将同一份许可与[源码说明](../TractorTool-SOURCE.txt)放入宿主和官方插件根目录。完整分发在 `release.json.projectLicense` 声明 `MPL-2.0`。安装器从已校验的 ZIP 取得材料，升级仍保留用户已有的插件。许可检查属于分发流程，不改变插件 API 或旧插件的安装与加载条件。
+
+宿主第三方许可按实际还原和发布依赖收集，材料缺失即失败。插件打包自动补齐实际随包的 MVVM 许可并保留作者提供的 Licenses，其他私有库许可由作者维护，详见[脚本边界](../scripts/README.md#插件打包的现有适用范围)。
 
 本地与 CI 通过 `Build-Distribution -Kind installer` 请求安装包，由脚本准备编译器或复用指定的 ISCC。分发和安装器共用 `SHA256SUMS` 生成逻辑。[Verify-Distribution](../scripts/Verify-Distribution.ps1) 分别核对安装器输入、合并后的成品和发布作业下载的附件。安装器及元数据须成对匹配源 ZIP。静态检查不能代替运行验收，ZIP 仅解压到新目录。
 

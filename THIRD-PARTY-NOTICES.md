@@ -5,8 +5,10 @@ license / third-party notice texts collected from the published NuGet dependency
 graph, including the .NET runtime, Avalonia, Inter, SkiaSharp and HarfBuzzSharp.
 Upstream license texts missing from NuGet packages are tracked in
 `packaging/licenses/sources.json` in the source repository. Each plugin carries
-its own `NOTICE.md` and `Licenses` directory. These notices do not grant a license
-to TractorTool's own code.
+its own `NOTICE.md` and `Licenses` directory. The upstream terms below apply
+to their respective components. TractorTool's own code is licensed under
+MPL-2.0. See `LICENSE` in the source tree or `TractorTool-LICENSE.txt` in
+the distribution, and `TractorTool-SOURCE.txt` for source availability.
 
 ## Windows installer build tool
 

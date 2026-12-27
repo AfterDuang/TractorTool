@@ -17,7 +17,9 @@ ZIP 版也使用上述数据目录，用户配置、媒体和按需下载的工�
 卸载保留插件、配置、下载包及自定义数据，不自动启动软件或结束任务。
 安装器只接受新空目录或自己管理的安装，不能直接接管 ZIP 解压目录。
 
-release.json：版本、源码提交及工作区是否有未提交改动。
+TractorTool-LICENSE.txt：TractorTool 自有代码的 Mozilla Public License 2.0 全文。
+TractorTool-SOURCE.txt：许可范围及对应版本源码的获取方式。官方插件包也附这两份文件。
+release.json：版本、项目许可、源码提交及工作区是否有未提交改动。
 files.json：包内文件的大小和 SHA256（不包含清单自身）。
 Licenses/dependencies.json、各插件 Licenses 和 THIRD-PARTY-NOTICES.md：第三方许可材料。
 分发目录 SHA256SUMS 用于检查 ZIP 完整性，不等于发布者签名或运行验收。

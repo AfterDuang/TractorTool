@@ -72,6 +72,10 @@ Build-Distribution 默认输出到新的 `artifacts/local-publish-日期时间-�
 
 ### 插件打包的现有适用范围
 
+**项目许可**　仓库 [LICENSE](../LICENSE) 和 [TractorTool-SOURCE.txt](../TractorTool-SOURCE.txt) 分别以 `TractorTool-LICENSE.txt` 和 `TractorTool-SOURCE.txt` 交付。宿主工程直接复制到发布目录。Build-Plugin 只给本仓库 `Plugins` 一级子目录中的官方工程添加这两份文件，仓外插件使用自己的许可。单插件 ZIP 无需依赖宿主目录即可查阅许可和源码说明。
+
+新分发在 `release.json` 写入 `projectLicense: MPL-2.0`。验包核对 Mozilla 许可原文的 SHA256 和源码获取地址，并通过文件清单比对宿主、内置插件与独立 ZIP 的材料。安装器沿用同一套文件。旧分发未声明该字段时仍按历史规则验包。
+
 Build-Plugin 从目标宿主的 `TractorTool.deps.json` 读取 Avalonia 版本，核对清单及实际 NuGet 还原版本。1.1.0 SDK 在 `TractorTool.runtimeconfig.json` 中记录本次构建提供的程序集，打包按该清单排除共享副本。以旧 SDK 为目标时沿用原有的 `Avalonia.*` 限制。仓外插件可使用自己的 NuGet 配置。
 
 Build-Plugin 不要求 CommunityToolkit.Mvvm。仅在输出实际包含该 DLL 时，从唯一还原版本复制许可和第三方通知；元数据或原文缺失仍拒绝打包。插件自备 `Licenses/` 始终保留，其他私有 NuGet/原生库的许可由插件作者维护，脚本不声称自动收集全部许可。宿主依赖许可由 Export-DependencyNotices 负责。Verify-PluginHost 使用不依赖 MVVM 的 IndependentPlugin 走同一个打包入口，再验证宿主装载。
@@ -92,4 +96,4 @@ Build-Plugin 不要求 CommunityToolkit.Mvvm。仅在输出实际包含该 DLL �
 
 [ReleaseMetadataChecks.ps1](../tests/ReleaseMetadataChecks.ps1) 是只读静态回归入口：对已完成的干净分发目录验证正常身份，并断言错误标签、错误/缺失提交被拒绝。它不启动软件或安装器，当前执行状态见开发台账。
 
-[DistributionPluginsChecks.ps1](../tests/DistributionPluginsChecks.ps1) 使用临时工程元数据和 ZIP 验证插件发现、清单身份和包内容，包括多个插件共享外部工具声明、无关插件的同名私有文件、改名归档和共享程序集副本。该检查在 CI 的分发构建之前运行。
+[DistributionPluginsChecks.ps1](../tests/DistributionPluginsChecks.ps1) 使用临时工程元数据和 ZIP 验证插件发现、清单身份和包内容，包括项目许可缺失或损坏、多个插件共享外部工具声明、无关插件的同名私有文件、改名归档和共享程序集副本。该检查在 CI 的分发构建之前运行。

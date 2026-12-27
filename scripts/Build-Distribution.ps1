@@ -62,6 +62,7 @@ foreach ($plugin in $selectedPlugins) {
 }
 $release = [ordered]@{
     schemaVersion = 1; product = 'TractorTool'; version = $Version; runtime = 'win-x64'; installationProtocol = 1
+    projectLicense = 'MPL-2.0'
     informationalVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $bundle 'TractorTool.dll')).ProductVersion
     sourceCommit = $sourceCommit; sourceDirty = ($sourceChanges.Count -gt 0); sdkVersion = $sdk
     createdUtc = [DateTimeOffset]::UtcNow.ToString('O'); archive = "$bundleName.zip"; bundleDirectory = $bundleName
