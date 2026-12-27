@@ -26,6 +26,10 @@ public sealed record PluginManifest
     public NodeEnvironmentDeclaration[] NodeEnvironments { get; init; } = [];
     public string Description { get; init; } = "";
     public string Author { get; init; } = "";
+
+    internal (PythonEnvironmentDefinition[] Python, NodeEnvironmentDefinition[] Node) ReadEnvironments(string directory, string rid) =>
+        (PythonEnvironments.Select(d => PythonEnvironmentDefinitions.Snapshot(d, Id, Version, Name, directory, rid)).ToArray(),
+         NodeEnvironments.Select(d => NodeEnvironmentDefinitions.Snapshot(d, Id, Version, Name, directory, rid)).ToArray());
 }
 
 public sealed record HostCompatibility(string Platform, string Rid, string UiApiVersion, string AvaloniaVersion)
@@ -84,6 +88,14 @@ public static class ManifestValidator
 
     public static PluginManifest Read(string directory)
     {
+        var manifest = ReadDeclaration(directory);
+        _ = manifest.ReadEnvironments(directory, "win-x64");
+        return manifest;
+    }
+
+    // Reference publication consumes the validated environment snapshots itself.
+    internal static PluginManifest ReadDeclaration(string directory)
+    {
         var path = Path.Combine(directory, "plugin.json");
         CheckNoLinks(directory);
         CheckNoLinks(path);
@@ -91,10 +103,6 @@ public static class ManifestValidator
         var manifest = JsonSerializer.Deserialize<PluginManifest>(File.ReadAllText(path), Json)
             ?? throw new InvalidDataException("清单为空。");
         Validate(manifest, directory);
-        foreach (var environment in manifest.PythonEnvironments)
-            _ = PythonEnvironmentDefinitions.Snapshot(environment, manifest.Id, manifest.Version, manifest.Name, directory, "win-x64");
-        foreach (var environment in manifest.NodeEnvironments)
-            _ = NodeEnvironmentDefinitions.Snapshot(environment, manifest.Id, manifest.Version, manifest.Name, directory, "win-x64");
         return manifest;
     }
 

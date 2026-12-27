@@ -21,10 +21,7 @@ internal sealed record PluginPreparation(Type EntryType, string DataDirectory,
             throw new InvalidDataException("插件引用了宿主或 Core；只允许依赖公开 Contracts/UI SDK。");
         var type = assembly.GetType(manifest.EntryType, throwOnError: true)!;
         if (!typeof(IPlugin).IsAssignableFrom(type) || type.IsAbstract) throw new InvalidDataException("入口类型必须实现 IPlugin。");
-        var python = manifest.PythonEnvironments.Select(d => PythonEnvironmentDefinitions.Snapshot(
-            d, manifest.Id, manifest.Version, manifest.Name, record.Directory, rid)).ToArray();
-        var node = manifest.NodeEnvironments.Select(d => NodeEnvironmentDefinitions.Snapshot(
-            d, manifest.Id, manifest.Version, manifest.Name, record.Directory, rid)).ToArray();
+        var (python, node) = manifest.ReadEnvironments(record.Directory, rid);
         var data = paths.GetPluginDataDirectory(manifest.Id);
         Directory.CreateDirectory(data);
         return new(type, data, python, node);

@@ -55,10 +55,10 @@ Contracts 不包含控件类型；Avalonia 页面契约只在 UI 工程。宿主
 [App](../TractorTool/App.axaml.cs) 组装服务。[PluginStartup](../TractorTool/Services/PluginStartup.cs) 协调管理状态、依赖引用和界面发布，[PluginHost](../TractorTool.Core/Plugins/PluginHost.cs) 持有插件实例和生命周期。
 
 1. 解析 AppRoot、固定启动配置和 DataRoot，取得启动目录、数据根及插件安装目录锁。有迁移先恢复或完成迁移，再在后台准备设置、日志和业务写入服务。主题、托盘和界面仍由 UI 线程创建。目录锁持有到进程终止，隔离迟到清理。
-2. 后台应用待重启变更，[扫描活动版本](../TractorTool.Core/Plugins/PluginDiscovery.cs)，校验路径、标识、平台和 SDK。扫描完成后一次发布只读目录列表并重建依赖引用。管理状态不可读或安装锁不可得时停止插件装载，宿主保留诊断入口。
+2. 后台应用待重启变更，[扫描活动版本](../TractorTool.Core/Plugins/PluginDiscovery.cs)，校验路径、标识、平台和 SDK。发现完成前暂停依赖清理，管理记录的中间提交不触发引用重建。扫描结束后发布只读目录列表并首次重建引用，包括空目录。管理状态不可读或安装锁不可得时停止插件装载，宿主保留诊断入口。
 3. [加载准备](../TractorTool.Core/Plugins/PluginPreparation.cs) 同时最多处理四个插件的文件检查、程序集装载、语言环境声明快照和数据目录。完成即释放准备名额。插件构造和初始化入口回到宿主 UI 上下文，各插件的异步等待可以重叠。
 4. 每个插件初始化完成后串行登记页面、设置和托盘，登记成功后启动常驻活动。注册失败回滚，开始退出后不接受迟到注册。宿主按发现顺序插入已就绪入口，保留当前页面。界面通知失败会报告错误，已提交插件的加载结果仍须保存。
-5. 所有初始化结束后在后台保存加载结果，刷新完整目录并开放管理操作。某个插件一直异步等待时，其他已就绪插件仍可打开，管理操作继续等待。
+5. 所有初始化结束后，在后台一次保存本批有变化的加载结果，刷新完整目录并开放管理操作。没有变化时不写盘，保存失败保留整批原状态。某个插件一直异步等待时，其他已就绪插件仍可打开，管理操作继续等待。
 
 [PluginLoadContext](../TractorTool.Core/Plugins/PluginLoadContext.cs) 使用 `AssemblyLoadContext` / `AssemblyDependencyResolver`，按以下边界解析：
 
@@ -83,7 +83,7 @@ Contracts 不包含控件类型；Avalonia 页面契约只在 UI 工程。宿主
 
 主记录丢失而备份仍在时停止插件管理，不默认重建或自动回滚启停选择。提交前先暂停依赖清理；提交后的观察者异常不撤销已保存事务，各订阅者独立通知。引用发布失败时同时关闭工具、Python、Node 的清理资格并保留诊断。
 
-引用刷新发现已登记的回退或待安装清单缺失时，直接发布引用不完整状态，避免把已知缺失当作读取异常；不会提前解除引用或取消待处理变更。清单损坏、权限和路径异常仍保留诊断及清理保护。
+同一次引用刷新中，每份待安装或回退清单的语言环境输入只读取并校验一次，得到的快照直接用于引用登记。下一次刷新重新读取。清单缺失或损坏、权限和路径异常均保留诊断并暂停清理，不取消待处理变更。
 
 只有管理启动与目录枚举完成后才保存本轮加载结果；目录写入探针失败不等于枚举或加载失败。已有失败记录保留原始原因，未重新执行的插件不重复改写；完整枚举后确实缺少活动版本仍记录失败。
 
@@ -249,8 +249,8 @@ stdin 关闭为 EOF；stdout/stderr 并发排空并有界保留，超限返回�
 | 环节 | 代码与职责 |
 | --- | --- |
 | 目标归属 | [MigrationTarget](../TractorTool.Core/Storage/MigrationTarget.cs) 核对请求标识、允许的根目录内容和临时文件，持久化迁移标记与清单。 |
-| 复制与校验 | [MigrationFiles](../TractorTool.Core/Storage/MigrationFiles.cs) 清点源文件、复制持久数据并核对摘要。 |
-| 语言环境 | [LanguageEnvironmentDataMigration](../TractorTool.Core/Storage/LanguageEnvironmentDataMigration.cs) 安排 Python、Node 目标路径重建，分别记录原始副本和重建结果，保护待核验的目标文件。 |
+| 复制与校验 | [MigrationFiles](../TractorTool.Core/Storage/MigrationFiles.cs) 按数据根或指定子目录清点文件，统一使用相对数据根的路径，复制持久数据并核对摘要。 |
+| 语言环境 | [LanguageEnvironmentDataMigration](../TractorTool.Core/Storage/LanguageEnvironmentDataMigration.cs) 重建 Python、Node 环境，每完成一个只清点该环境子树并保存进度。提交前和旧根清理前仍复验完整目标。 |
 | 提交后清理 | [MigrationSourceCleanup](../TractorTool.Core/Storage/MigrationSourceCleanup.cs) 复验目标和剩余源文件，按已保存的清单清理。只接受插件快照重绑或环境重建产生的已核验差异。 |
 
 1. **安排**：设置将事务 ID、源/目标、AppRoot 和状态写入固定 bootstrap，下次启动执行；当前工作继续。插件有待重启变更或待加载结果时不可安排；安排后新增插件变更则先保留原根处理插件，再由用户重试迁移。

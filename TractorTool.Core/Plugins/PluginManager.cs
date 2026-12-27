@@ -253,13 +253,19 @@ public sealed partial class PluginManager : IDisposable
         lock (_gate)
         {
             Check();
-            foreach (var item in _state.Plugins.Where(p => p.AwaitingLoad && p.Error.Length == 0).ToArray())
+            ManagedPlugin[]? updated = null;
+            for (var i = 0; i < _state.Plugins.Length; i++)
             {
+                var item = _state.Plugins[i];
+                if (!item.AwaitingLoad || item.Error.Length != 0) continue;
                 var record = records.FirstOrDefault(r => r.Manifest?.Id == item.Id && r.Manifest.Version == item.ActiveVersion);
-                if (record?.State == PluginState.Loaded) Save(item with { AwaitingLoad = false, Error = "" });
-                else if (record?.State != PluginState.Disabled)
-                    Save(item with { Error = "新版本未成功加载；可安排回退或卸载。" + (record?.Detail ?? "找不到活动版本。") });
+                if (record?.State == PluginState.Disabled) continue;
+                updated ??= _state.Plugins.ToArray();
+                updated[i] = record?.State == PluginState.Loaded
+                    ? item with { AwaitingLoad = false }
+                    : item with { Error = "新版本未成功加载；可安排回退或卸载。" + (record?.Detail ?? "找不到活动版本。") };
             }
+            if (updated is not null) SaveState(_state with { Plugins = updated });
         }
     }
 

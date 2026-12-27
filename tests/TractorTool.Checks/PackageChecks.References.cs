@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Net;
 using System.Text.Json.Nodes;
@@ -10,6 +11,53 @@ internal static partial class PackageChecks
 {
     private static void RegisterReferenceChecks(Action<string, Func<string, Task>> test)
     {
+        test("startup defers references until discovery and rechecks retained environment inputs on refresh", async path =>
+        {
+            var paths = new AppPaths(Path.Combine(path, "app"), Path.Combine(path, "data"));
+            var active = WriteManifest(paths.PluginRoot, "2.0.0");
+            var node = NodeEnvironmentChecks.WriteFixture(paths.DataRoot, active.Id).Environment.Definition;
+            var saved = WriteManifest(paths.PluginRoot, node.PluginVersion, new PluginDependency("Recovery", "1.0.0"));
+            var directory = Path.Combine(paths.PluginRoot, saved.Id, saved.Version);
+            string Input(string name, string text)
+            {
+                var file = Path.Combine(directory, name);
+                File.WriteAllText(file, text);
+                return Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)));
+            }
+            saved = saved with
+            {
+                ApiVersion = "1.10",
+                NodeEnvironments = [new() { Id = node.Id, NodeVersion = node.NodeVersion,
+                    Project = "package.json", ProjectSha256 = Input("package.json", node.ProjectText),
+                    Lock = "pnpm-lock.yaml", LockSha256 = Input("pnpm-lock.yaml", node.LockText) }]
+            };
+            File.WriteAllText(Path.Combine(directory, "plugin.json"), JsonSerializer.Serialize(saved));
+            new JsonFileStore<PluginManagementState>(Path.Combine(paths.PluginRoot, ".management", "state.json")).Save(new()
+            {
+                Plugins = [new() { Id = active.Id, ActiveVersion = active.Version,
+                    Recovery = new(saved.Version, Guid.NewGuid().ToString("N"), paths.DataRoot, false),
+                    Pending = new(PluginChangeKind.Disable, Guid.NewGuid().ToString("N"), paths.DataRoot) }]
+            });
+            using var manager = new PluginManager(paths, new("windows", "win-x64", "1.2", "12.1.2"));
+            using var http = Client(Archive());
+            await using var service = Create(paths.PackageRoot, http, new Probe());
+            using var references = new PluginPackageReferences(paths, manager, service);
+            manager.ApplyPending();
+            Require(service.ReferenceError.Length != 0 && service.GetPackages().All(p => p.Package.Id != "Recovery"));
+            Require(!service.Node.GetEnvironments().Single().CanRemove);
+
+            var record = new PluginRecord(Path.Combine(paths.PluginRoot, active.Id, active.Version), active, PluginState.Disabled, "");
+            references.SetDiscovered([record], null);
+            Require(service.ReferenceError == "" && service.GetPackages().Any(p => p.Package.Id == "Recovery"));
+            Require(service.Node.GetEnvironments().Single().RequiredBy.Count == 1);
+            var missingInput = active with { ApiVersion = saved.ApiVersion, NodeEnvironments = saved.NodeEnvironments };
+            references.SetDiscovered([new(record.Directory, missingInput, PluginState.Disabled, "")], null);
+            Require(service.ReferenceError.Length != 0 && service.GetPackages().Any(p => p.Package.Id == "Recovery"));
+            File.AppendAllText(Path.Combine(directory, "pnpm-lock.yaml"), "changed");
+            references.SetDiscovered([record], null);
+            Require(service.ReferenceError.Contains("SHA256") && !service.Node.GetEnvironments().Single().CanRemove);
+        });
+
         test("reference reconstruction includes disabled, pending and recovery manifests", async path =>
         {
             var paths = new AppPaths(Path.Combine(path, "app"), Path.Combine(path, "data"));

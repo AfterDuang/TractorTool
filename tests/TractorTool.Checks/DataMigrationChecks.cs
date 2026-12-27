@@ -422,6 +422,38 @@ internal static class DataMigrationChecks
             var journal = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(Target(paths), ".tractortool-migration.json")))!;
             Assert(journal["pythonRebuilds"]!.AsArray().Count == 1 && journal["pythonRebuilds"]![0]!["targetHashes"] is not null);
         });
+        check("Rebuild inventories only its environment but the final scan rejects an unrelated link before commit", () =>
+        {
+            var paths = Paths(); using var manager = new PluginManager(paths, compatibility);
+            var environment = PythonFixture(paths);
+            Write(paths.ConfigRoot, "business.txt", "keep");
+            var target = Target(paths);
+            var link = Path.Combine(target, "Config", "unexpected");
+            var rebuilds = 0;
+            var migration = new DataRootMigration(paths, (packages, item, _) =>
+            {
+                rebuilds++;
+                WritePythonFixture(packages, item);
+                DirectoryLinkFixture.Create(link, paths.ConfigRoot);
+                return Task.CompletedTask;
+            });
+            Assert(migration.Queue(target, manager) is null);
+            var failed = migration.ApplyAtStartup(manager, null, default);
+            Assert(failed.Error is not null && migration.Snapshot.DataRoot is null && rebuilds == 1);
+            Assert(File.ReadAllText(Path.Combine(paths.ConfigRoot, "business.txt")) == "keep");
+
+            using var journal = JsonDocument.Parse(File.ReadAllText(Path.Combine(target, ".tractortool-migration.json")));
+            var entries = journal.RootElement.GetProperty("pythonRebuilds")[0].GetProperty("targetEntries");
+            var identity = Path.Combine(target, "Packages", environment.RelativeDirectory);
+            var expected = Directory.EnumerateFileSystemEntries(identity, "*", SearchOption.AllDirectories).Prepend(identity)
+                .Select(path => Path.GetRelativePath(target, path)).Order(StringComparer.Ordinal);
+            Assert(entries.EnumerateArray().Select(e => e.GetProperty("relative").GetString()).SequenceEqual(expected));
+
+            Directory.Delete(link);
+            migration.Retry();
+            var resumed = migration.ApplyAtStartup(manager, null, default); using var lease = resumed.TargetLease;
+            Assert(resumed.Error is null && rebuilds == 1 && migration.Snapshot.DataRoot == target);
+        });
         foreach (var dangling in DirectoryLinkFixture.DanglingCases)
         check("Node migration retires " + (dangling ? "dangling" : "live") + " cached project registration without traversing its target", () =>
         {

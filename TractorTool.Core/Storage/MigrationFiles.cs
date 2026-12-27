@@ -115,11 +115,15 @@ internal static class MigrationFiles
         return hash.GetHashAndReset();
     }
 
-    internal static List<MigrationEntry> Inventory(string root, CancellationToken token, bool skipDownloads = false, bool includeCache = false)
+    internal static List<MigrationEntry> Inventory(string root, CancellationToken token, bool skipDownloads = false, bool includeCache = false) =>
+        Inventory(root, includeCache ? DataDirectories.OwnedNames : DataDirectories.PersistentNames, token, skipDownloads);
+
+    internal static List<MigrationEntry> Inventory(string root, string[] folders, CancellationToken token, bool skipDownloads = false)
     {
         var entries = new List<MigrationEntry>();
-        foreach (var folder in includeCache ? DataDirectories.OwnedNames : DataDirectories.PersistentNames)
+        foreach (var folder in folders)
         {
+            token.ThrowIfCancellationRequested();
             var start = Path.Combine(root, folder); DataDirectories.CheckPath(start);
             if (DataDirectories.Exists(start)) Visit(start);
         }

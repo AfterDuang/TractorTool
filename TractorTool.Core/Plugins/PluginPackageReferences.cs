@@ -12,8 +12,8 @@ public sealed class PluginPackageReferences : IDisposable
     private readonly PluginManager? _manager;
     private readonly ExternalPackageService _packages;
     private readonly object _gate = new();
-    private PluginRecord[] _active = [];
-    private string _scanError = "正在读取插件依赖。";
+    private PluginRecord[]? _active;
+    private string _scanError = "";
     private volatile bool _disposed;
 
     public PluginPackageReferences(AppPaths paths, PluginManager? manager, ExternalPackageService packages)
@@ -47,12 +47,19 @@ public sealed class PluginPackageReferences : IDisposable
     {
         lock (_gate)
         {
-            if (_disposed) return;
-            var manifests = _active.Select(r => (Manifest: r.Manifest!, r.Directory, Current: true)).ToList();
+            // ApplyPending may save several times before discovery. Keep cleanup blocked until the first scan.
+            if (_disposed || _active is null) return;
+            var manifests = _active.Select(r => (Manifest: r.Manifest!, Current: true)).ToList();
             var legacyTools = new List<PluginDependency>();
             var python = new List<PythonEnvironmentDefinition>();
             var node = new List<NodeEnvironmentDefinition>();
             var error = _scanError;
+            void AddEnvironments(PluginManifest manifest, string directory)
+            {
+                var inputs = manifest.ReadEnvironments(directory, System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier);
+                python.AddRange(inputs.Python);
+                node.AddRange(inputs.Node);
+            }
             PluginManifest? RetainManifest(string directory)
             {
                 var path = PluginFiles.Under(directory, "plugin.json");
@@ -62,8 +69,9 @@ public sealed class PluginPackageReferences : IDisposable
                     error = "无法确认全部插件依赖，暂停清理：插件清单不存在：" + path;
                     return null;
                 }
-                var manifest = ManifestValidator.Read(directory);
-                manifests.Add((manifest, directory, false));
+                var manifest = ManifestValidator.ReadDeclaration(directory);
+                AddEnvironments(manifest, directory);
+                manifests.Add((manifest, false));
                 return manifest;
             }
             try
@@ -92,15 +100,8 @@ public sealed class PluginPackageReferences : IDisposable
                         RetainManifest(PluginFiles.DirectoryPresent(staging) ? staging : PluginFiles.Under(_paths.PluginRoot, item.Id, version));
                     }
                 }
-                foreach (var (manifest, directory, _) in manifests)
-                {
-                    foreach (var declaration in manifest.PythonEnvironments)
-                        python.Add(PythonEnvironmentDefinitions.Snapshot(declaration, manifest.Id, manifest.Version,
-                            manifest.Name, directory, System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier));
-                    foreach (var declaration in manifest.NodeEnvironments)
-                        node.Add(NodeEnvironmentDefinitions.Snapshot(declaration, manifest.Id, manifest.Version,
-                            manifest.Name, directory, System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier));
-                }
+                // Keep staged and recovery references visible even if an active plugin's lock file changed.
+                foreach (var record in _active) AddEnvironments(record.Manifest!, record.Directory);
             }
             catch (Exception ex) { error = "无法确认全部插件依赖，暂停清理：" + ex.Message; }
             if (_disposed) return;

@@ -162,8 +162,7 @@ internal static class HostFailureChecks
                 // Both ApplyPending writes fail; a later erroneous RecordLoadResults write would succeed.
                 if (++writes <= 2) throw new IOException("fixture pending state write failure");
             }
-            typeof(PluginManager).GetEvent("StateChanging", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetAddMethod(true)!.Invoke(manager, [(Action)FailPendingWrites]);
+            OnStateChanging(manager, FailPendingWrites);
             var log = new AppLog(paths.LogRoot);
             var host = new PluginHost(paths, compatibility, log);
             var settings = new SettingsViewModel(paths, new(Path.Combine(paths.ConfigRoot, "settings.json")), new(), log, manager: manager);
@@ -180,7 +179,7 @@ internal static class HostFailureChecks
             finally { vm.Dispose(); pump(host.DisposeAsync().AsTask()); }
         });
 
-        check("Load results record success and real failures once while preserving disabled and previous failures", () =>
+        check("Load results retry as one batch and preserve disabled plugins and previous failures", () =>
         {
             var root = Path.Combine(output, "load-results-" + Guid.NewGuid().ToString("N"));
             var paths = new AppPaths(Path.Combine(root, "app"), Path.Combine(root, "data"));
@@ -197,15 +196,27 @@ internal static class HostFailureChecks
                 new("fixture", new PluginManifest { Id = item.Id, Version = item.ActiveVersion! }, state, detail);
             PluginRecord[] records = [Record(loaded, PluginState.Loaded), Record(failed, PluginState.Failed, "fixture initialization failure"),
                 Record(disabled, PluginState.Disabled), Record(previous, PluginState.Failed, previous.Error)];
+            var before = manager.Snapshot;
+            var attempts = 0;
+            OnStateChanging(manager, () =>
+            {
+                if (++attempts == 1) throw new IOException("fixture load results failure");
+            });
+            try { manager.RecordLoadResults(records); throw new Exception("Expected a failed load results commit."); }
+            catch (IOException ex) when (ex.Message == "fixture load results failure") { }
+            Require(manager.Snapshot.SequenceEqual(before) && store.Load().Plugins.SequenceEqual(before),
+                "A failed commit must leave the entire batch pending in memory and on disk.");
+
             manager.RecordLoadResults(records);
             var snapshot = manager.Snapshot;
+            Require(attempts == 2 && store.Load().Plugins.SequenceEqual(snapshot), "Retry must commit all results in one write.");
             Require(snapshot.Single(p => p.Id == loaded.Id) == (loaded with { AwaitingLoad = false }));
             Require(snapshot.Single(p => p.Id == failed.Id).Error.Contains("fixture initialization failure") &&
                 snapshot.Single(p => p.Id == missing.Id).Error.Contains("找不到活动版本"));
             Require(snapshot.Single(p => p.Id == previous.Id) == previous && snapshot.Single(p => p.Id == disabled.Id) == disabled);
             var saved = File.ReadAllBytes(store.FilePath);
             manager.RecordLoadResults(records);
-            Require(manager.Snapshot.SequenceEqual(snapshot) && File.ReadAllBytes(store.FilePath).SequenceEqual(saved),
+            Require(attempts == 2 && manager.Snapshot.SequenceEqual(snapshot) && File.ReadAllBytes(store.FilePath).SequenceEqual(saved),
                 "Records skipped on the next startup must not acquire another error prefix or rewrite the journal.");
         });
 
@@ -448,6 +459,9 @@ internal static class HostFailureChecks
         return (paths, log, host, vm);
     }
 
+    private static void OnStateChanging(PluginManager manager, Action handler) =>
+        typeof(PluginManager).GetEvent("StateChanging", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetAddMethod(true)!.Invoke(manager, [handler]);
     private static void Set(App app, string field, object value) =>
         typeof(App).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(app, value);
     private static Task Invoke(App app, string method, params object[] arguments) =>

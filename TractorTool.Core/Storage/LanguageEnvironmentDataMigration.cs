@@ -72,7 +72,9 @@ internal sealed class LanguageEnvironmentDataMigration(
                 (rebuildNodeEnvironment ?? throw new InvalidOperationException("当前启动入口未提供 Node 环境迁移能力，原数据已保留。"))
                     (targetPackages, item.Node!, token).GetAwaiter().GetResult();
             item.ValidateAsync(targetPackages, token).GetAwaiter().GetResult();
-            var entries = MigrationFiles.Inventory(request.Target, token).Where(e => Under(item.Root, e.Relative)).ToList();
+            // Keep the copied directory's spelling so the evidence matches the final full inventory on Windows.
+            var folder = marker.Cleanup!.First(e => e.IsDirectory && SameRelative(e.Relative, item.Root)).Relative;
+            var entries = MigrationFiles.Inventory(request.Target, [folder], token);
             if (!entries.Any(e => SameRelative(e.Relative, item.Root) && e.IsDirectory))
                 throw new IOException("依赖重建目标目录缺失，迁移未提交。");
             var hashes = HashEntries(request.Target, entries, token);
