@@ -173,8 +173,10 @@ try {
         $pluginZip = [IO.Compression.ZipFile]::OpenRead((Join-Path $root $plugin.archive))
         try {
             $pluginFiles = Get-ZipFiles $pluginZip ''
-            $manifest = & (Join-Path $PSScriptRoot 'Read-PluginManifest.ps1') -Json (Read-ZipText $pluginFiles['plugin.json'])
+            if ($pluginFiles['plugin.json'].FullName -cne 'plugin.json') { throw '插件 ZIP 根目录必须包含 plugin.json。' }
+            $manifest = & (Join-Path $PSScriptRoot 'Read-PluginManifest.ps1') -Entry $pluginFiles['plugin.json']
             if ($manifest.id -cne $plugin.id -or $manifest.version -cne $plugin.version) { throw '插件清单与发布记录的 ID 或版本不一致。' }
+            if (!$pluginFiles.ContainsKey($manifest.EntryAssembly.Replace('\', '/'))) { throw "插件 ZIP 缺少入口程序集：$($manifest.EntryAssembly)" }
             foreach ($environment in @($manifest.PythonEnvironments) + @($manifest.NodeEnvironments)) {
                 foreach ($descriptor in @(@($environment.Project, $environment.ProjectSha256), @($environment.Lock, $environment.LockSha256))) {
                     $inputPath = $descriptor[0].Replace('\', '/')

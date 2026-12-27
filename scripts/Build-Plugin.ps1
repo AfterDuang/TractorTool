@@ -18,7 +18,7 @@ if ($hostAvalonia.Count -ne 1) { throw '已发布宿主的 TractorTool.deps.json
 $hostAvaloniaVersion = $hostAvalonia[0].Split('/')[1]
 function Read-PluginManifest([string]$Path, [string]$AvaloniaVersion) {
     $manifest = & (Join-Path $PSScriptRoot 'Read-PluginManifest.ps1') -Path $Path
-    if ($manifest.avaloniaVersion -isnot [string] -or $manifest.avaloniaVersion -cne $AvaloniaVersion) {
+    if ($manifest.avaloniaVersion -cne $AvaloniaVersion) {
         throw "Avalonia 版本不兼容：$Path 声明 '$($manifest.avaloniaVersion)'，目标宿主为 '$AvaloniaVersion'。"
     }
     $manifest
@@ -44,14 +44,20 @@ try {
     Pop-Location
     Remove-Item -LiteralPath $assetsPathFile
 }
-$builtManifest = Read-PluginManifest (Join-Path $files 'plugin.json') $hostAvaloniaVersion
+$outputFiles = Get-ChildItem -LiteralPath $files -Force -Recurse -File
+$manifestPath = Join-Path $files 'plugin.json'
+if ($outputFiles.FullName -cnotcontains $manifestPath) { throw '插件 ZIP 根目录必须包含 plugin.json。' }
+$builtManifest = Read-PluginManifest $manifestPath $hostAvaloniaVersion
 if ($builtManifest.id -cne $manifest.id -or $builtManifest.version -cne $manifest.version) { throw '构建输出与源清单的插件 ID 或版本不一致。' }
+if ($outputFiles.FullName -notcontains (Join-Path $files $builtManifest.EntryAssembly)) {
+    throw "构建输出缺少入口程序集：$($builtManifest.EntryAssembly)"
+}
 foreach ($package in $assets.libraries.Keys) {
     if ($package -like 'Avalonia/*' -and $assets.libraries[$package].type -eq 'package' -and $package.Split('/')[1] -cne $hostAvaloniaVersion) {
         throw "插件还原了 $package，目标宿主使用 $($hostAvalonia[0])。请按目标宿主基线重新编译。"
     }
 }
-foreach ($file in Get-ChildItem -LiteralPath $files -Force -Recurse -File) {
+foreach ($file in $outputFiles) {
     Assert-PluginSdkFile $sdkPolicy $file.Name $builtManifest.uiApiVersion
     Assert-PluginPythonFile $builtManifest $file.Name
     Assert-PluginNodeFile $builtManifest ([IO.Path]::GetRelativePath($files, $file.FullName))

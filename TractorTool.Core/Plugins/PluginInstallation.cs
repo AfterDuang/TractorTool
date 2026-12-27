@@ -164,15 +164,14 @@ internal sealed class PluginInstallation(string pluginRoot, HostCompatibility co
         if (allowMissingManifest && !PluginFiles.PathPresent(manifest)) return;
         // Cleanup needs ownership, not compatibility with today's SDK or dependency toolchain.
         using var stream = File.OpenRead(manifest);
-        if (stream.Length > 128 * 1024) throw new InvalidDataException("历史插件清单超过 128 KiB：" + manifest);
-        using var reader = new StreamReader(stream);
-        try
+        PluginManifest identity;
+        try { identity = ManifestValidator.Deserialize(stream, stream.Length); }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException)
         {
-            var manifestIdentity = JsonSerializer.Deserialize<PluginManifest>(reader.ReadToEnd(), ManifestValidator.Json);
-            if (manifestIdentity?.Id != id || manifestIdentity.Version != version)
-                throw new InvalidDataException("历史插件清单与目录归属不一致：" + directory);
+            throw new InvalidDataException($"历史插件清单无法读取：{manifest}。{ex.Message}", ex);
         }
-        catch (JsonException ex) { throw new InvalidDataException($"历史插件清单无法读取：{manifest}。{ex.Message}", ex); }
+        if (identity.Id != id || identity.Version != version)
+            throw new InvalidDataException("历史插件清单与目录归属不一致：" + directory);
     }
 
     internal void CleanHistory(ManagedPlugin item, Action beforeMove)

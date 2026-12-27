@@ -5,11 +5,21 @@ $repo = Split-Path $PSScriptRoot
 $readPlugins = Join-Path $repo 'scripts/Get-DistributionPlugins.ps1'
 $verify = Join-Path $repo 'scripts/Verify-Distribution.ps1'
 $readManifest = Join-Path $repo 'scripts/Read-PluginManifest.ps1'
+$sample = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'IndependentPlugin/plugin.json'))
+$template = $sample | ConvertFrom-Json -AsHashtable
 $tempParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar)
 $scratch = Join-Path $tempParent ('TractorTool-distribution-checks-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $scratch | Out-Null
 function Write-Json([string]$Path, $Value) {
     ConvertTo-Json -InputObject $Value -Depth 10 | Set-Content -LiteralPath $Path -Encoding utf8
+}
+function New-TestManifest([string]$Id = 'Example.Plugin0', [string]$ApiVersion = '1.8') {
+    $manifest = @{} + $template
+    $manifest.id = $Id
+    $manifest.version = '1.2.3'
+    $manifest.entryAssembly = "$Id.dll"
+    $manifest.apiVersion = $ApiVersion
+    $manifest
 }
 function Expect-Rejection([scriptblock]$Action, [string]$Message) {
     try { & $Action | Out-Null }
@@ -19,7 +29,24 @@ function Expect-Rejection([scriptblock]$Action, [string]$Message) {
     }
     throw "应拒绝但未拒绝：$Message"
 }
+function Test-ManifestReaders([byte[]]$Bytes, [string]$Rejection) {
+    $file = Join-Path $scratch 'plugin.json'
+    [IO.File]::WriteAllBytes($file, $Bytes)
+    $buffer = [IO.MemoryStream]::new()
+    $writer = [IO.Compression.ZipArchive]::new($buffer, [IO.Compression.ZipArchiveMode]::Create, $true)
+    try { $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($writer, $file, 'plugin.json') }
+    finally { $writer.Dispose() }
+    $zip = [IO.Compression.ZipArchive]::new($buffer, [IO.Compression.ZipArchiveMode]::Read)
+    try {
+        $entry = $zip.GetEntry('plugin.json')
+        foreach ($inputArgs in @(@{ Path = $file }, @{ Entry = $entry })) {
+            if ($Rejection) { Expect-Rejection { & $readManifest @inputArgs } $Rejection }
+            elseif ((& $readManifest @inputArgs).Name -cne $template.name) { throw '插件清单名称解码错误。' }
+        }
+    } finally { $zip.Dispose() }
+}
 function New-DistributionFixture([string]$Name, [int]$Count, [switch]$Duplicate, [switch]$Unlisted, [switch]$MisCasedId,
+    [string]$ManifestName = 'plugin.json', [switch]$MissingEntry,
     [hashtable]$Dependencies = @{}, [string[]]$ExtraPaths = @(), [string[]]$HostNativeFiles = @(), [string]$ApiVersion = '1.8',
     [hashtable]$PythonEnvironments = @{}, [hashtable]$PythonInputs = @{},
     [hashtable]$NodeEnvironments = @{}, [hashtable]$NodeInputs = @{}) {
@@ -54,12 +81,13 @@ function New-DistributionFixture([string]$Name, [int]$Count, [switch]$Duplicate,
         $path = "Plugins/$id/1.2.3"
         $directory = Join-Path $layout $path
         New-Item -ItemType Directory -Path $directory -Force | Out-Null
-        $manifest = @{ id = $id; version = '1.2.3'; apiVersion = $ApiVersion; uiApiVersion = '1.6' }
+        $manifest = New-TestManifest $id $ApiVersion
         if ($MisCasedId) { $manifest.id = $id.ToLowerInvariant() }
         if ($Dependencies.ContainsKey($i)) { $manifest['DePeNdEnCiEs'] = $Dependencies[$i] }
         if ($PythonEnvironments.ContainsKey($i)) { $manifest['PythonEnvironments'] = $PythonEnvironments[$i] }
         if ($NodeEnvironments.ContainsKey($i)) { $manifest['NodeEnvironments'] = $NodeEnvironments[$i] }
-        Write-Json (Join-Path $directory 'plugin.json') $manifest
+        if ($MissingEntry) { $manifest.entryAssembly = 'Missing.dll' }
+        Write-Json (Join-Path $directory $ManifestName) $manifest
         foreach ($inputs in @($PythonInputs, $NodeInputs)) {
             foreach ($inputPath in $inputs.Keys) {
                 $outputPath = Join-Path $directory $inputPath
@@ -90,6 +118,24 @@ function New-DistributionFixture([string]$Name, [int]$Count, [switch]$Duplicate,
     return $assets
 }
 try {
+    # The same independent plugin and byte boundaries as PluginManagementChecks.CheckManifestReaders.
+    $utf8 = [Text.Encoding]::UTF8
+    $utf16 = [Text.Encoding]::Unicode
+    $bytes = $utf8.GetBytes($sample)
+    Test-ManifestReaders $bytes
+    Test-ManifestReaders ($utf8.GetPreamble() + $bytes)
+    Test-ManifestReaders ($utf16.GetPreamble() + $utf16.GetBytes($sample))
+    $limit = $utf8.GetBytes($sample.PadRight($sample.Length + 128KB - $bytes.Length))
+    Test-ManifestReaders $limit
+    Test-ManifestReaders ($limit + 32) '128 KiB'
+    $bytes[$utf8.GetByteCount($sample.Substring(0, $sample.IndexOf($template.name)))] = 0xff
+    Test-ManifestReaders $bytes '编码无效'
+    foreach ($key in 'id', 'ID') {
+        Test-ManifestReaders $utf8.GetBytes($sample.Insert(1, ('"' + $key + '":"Other",'))) 'JSON 字段重复'
+    }
+    Test-ManifestReaders $utf8.GetBytes($sample.Replace($template.id, 'CON')) '清单身份无效'
+    Test-ManifestReaders $utf8.GetBytes($sample.Replace($template.version, '01.0.0')) '清单身份无效'
+    Test-ManifestReaders $utf8.GetBytes($sample.Replace($template.entryAssembly, '../other.dll')) '安全的包内相对路径'
     if (@(& $readPlugins -Repository $scratch).Count -ne 0) { throw '无插件目录时应为空。' }
     foreach ($directory in @('tests/Fixture', 'Plugins/Support/bin', 'Plugins/Support/obj')) {
         $path = Join-Path $scratch $directory
@@ -105,7 +151,7 @@ try {
             $project = Join-Path $scratch $projects[$i]
             New-Item -ItemType Directory -Path (Split-Path $project) | Out-Null
             Set-Content -LiteralPath $project -Value '<Project />'
-            Write-Json (Join-Path (Split-Path $project) 'plugin.json') @{ schemaVersion = 1; id = "Example.Tool$i"; version = '1.2.3' }
+            Write-Json (Join-Path (Split-Path $project) 'plugin.json') (New-TestManifest "Example.Tool$i")
         }
         $created = $count
         $selected = @(& $readPlugins -Repository $scratch)
@@ -125,7 +171,7 @@ try {
     Expect-Rejection { & $readPlugins -Repository $scratch } '有且仅有一个 csproj'
     Move-Item -LiteralPath "$firstProject.disabled" -Destination $firstProject
     $secondManifest = Join-Path (Split-Path (Join-Path $scratch $projects[1])) 'plugin.json'
-    Write-Json $secondManifest @{ schemaVersion = 1; id = 'example.tool0'; version = '1.2.3' }
+    Write-Json $secondManifest (New-TestManifest 'example.tool0')
     Expect-Rejection { & $readPlugins -Repository $scratch } 'ID 重复'
     Write-Json $secondManifest @{ schemaVersion = 1; id = '../escape'; version = '1.2.3' }
     Expect-Rejection { & $readPlugins -Repository $scratch } '清单身份无效'
@@ -141,6 +187,8 @@ try {
     $unlistedAssets = New-DistributionFixture 'unlisted' 1 -Unlisted
     Expect-Rejection { & $verify -AssetsDir $unlistedAssets } '未登记的插件文件'
     Expect-Rejection { & $verify -AssetsDir (New-DistributionFixture 'case-mismatch' 1 -MisCasedId) } 'ID 或版本不一致'
+    Expect-Rejection { & $verify -AssetsDir (New-DistributionFixture 'manifest-name' 1 -ManifestName 'Plugin.json') } '根目录必须包含 plugin.json'
+    Expect-Rejection { & $verify -AssetsDir (New-DistributionFixture 'missing-entry' 1 -MissingEntry) } '缺少入口程序集'
     # The first plugin references a recipe supplied by the second. The third requires a different version.
     $tools = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     $tools.Add('PSObject', @{ pAtH = 'upstream\bin\custom-probe.exe' })
@@ -162,7 +210,15 @@ try {
         throw '无法读取 PluginApi.Version，不能验证打包脚本的协议边界。'
     }
     $currentApi = [version]$Matches[1]
-    $toolManifest = @{ apiVersion = '1.1'; dependencies = $deps[0] }
+    $ui = Get-Content -LiteralPath (Join-Path $repo 'TractorTool.UI/PluginUi.cs') -Raw
+    if ($ui -cnotmatch 'public const string Version\s*=\s*"(\d+\.\d+)"') { throw '无法读取 UiApi.Version。' }
+    $currentUi = [version]$Matches[1]
+    $uiManifest = New-TestManifest
+    $uiManifest.uiApiVersion = $currentUi.ToString()
+    & $readManifest -Json (ConvertTo-Json $uiManifest) | Out-Null
+    $uiManifest.uiApiVersion = "1.$($currentUi.Minor + 1)"
+    Expect-Rejection { & $readManifest -Json (ConvertTo-Json $uiManifest) } 'UI API 版本无效或不受支持'
+    $toolManifest = (New-TestManifest -ApiVersion '1.1') + @{ dependencies = $deps[0] }
     Expect-Rejection { & $readManifest -Json (ConvertTo-Json $toolManifest -Depth 8) } '外部依赖需要 API 1.2'
     foreach ($api in @('1.2', $currentApi.ToString())) {
         $toolManifest.apiVersion = $api
@@ -224,7 +280,7 @@ try {
         )
     }
     $archiveDeps = @{ 0 = @(@{ id = 'Example.Archives'; version = '1.0.0'; downloads = @($archiveDownload) }) }
-    $archiveManifest = @{ apiVersion = '1.11'; dependencies = $archiveDeps[0] }
+    $archiveManifest = (New-TestManifest -ApiVersion '1.11') + @{ dependencies = $archiveDeps[0] }
     $projected = & $readManifest -Json (ConvertTo-Json $archiveManifest -Depth 10)
     $projectedDownload = $projected.Dependencies[0].Downloads[0]
     if ($projectedDownload.SourceKind -cne 'pythonIndex' -or $projectedDownload.Source -cne 'https://pypi.org/simple/' -or
@@ -317,7 +373,7 @@ try {
     Expect-Rejection { & $verify -AssetsDir (New-DistributionFixture 'python-mutated-lock' 1 -ApiVersion '1.9' -PythonEnvironments $pythonDeclarations `
         -PythonInputs @{ 'Python/pyproject.toml' = $projectText; 'Python/uv.lock' = $lockText + '# changed' }) } '环境项目或锁文件缺失'
     Expect-Rejection { & $verify -AssetsDir (New-DistributionFixture 'python-old-api' 1 -ApiVersion '1.8' -PythonEnvironments $pythonDeclarations -PythonInputs $pythonInputs) } 'Python 环境需要 API 1.9'
-    $pythonManifest = @{ apiVersion = '1.9'; pythonEnvironments = @($pythonDeclaration) }
+    $pythonManifest = (New-TestManifest -ApiVersion '1.9') + @{ pythonEnvironments = @($pythonDeclaration) }
     $pythonDeclaration.project = '../pyproject.toml'
     Expect-Rejection { & $readManifest -Json (ConvertTo-Json $pythonManifest -Depth 8) } '安全的包内相对路径'
     $pythonDeclaration.project = 'Python/pyproject.toml'
@@ -363,7 +419,7 @@ try {
     Expect-Rejection { & $verify -AssetsDir (New-DistributionFixture 'node-old-api' 1 -ApiVersion '1.9' -NodeEnvironments $nodeDeclarations -NodeInputs $nodeInputs) } 'Node 环境需要 API 1.10'
     Expect-Rejection { & $verify -AssetsDir (New-DistributionFixture 'node-missing-lock' 1 -ApiVersion '1.10' -NodeEnvironments $nodeDeclarations `
         -NodeInputs @{ 'Node/package.json' = $nodeProject }) } '环境项目或锁文件缺失'
-    $nodeManifest = @{ apiVersion = '1.10'; nodeEnvironments = @($nodeDeclaration) }
+    $nodeManifest = (New-TestManifest -ApiVersion '1.10') + @{ nodeEnvironments = @($nodeDeclaration) }
     $nodeDeclaration.source = 'https://user:secret@registry.npmjs.org/'
     Expect-Rejection { & $readManifest -Json (ConvertTo-Json $nodeManifest -Depth 8) } '公开的 HTTPS 地址'
     Write-Output '随包插件自动发现与 ZIP 静态回归通过；未编译或运行应用。'

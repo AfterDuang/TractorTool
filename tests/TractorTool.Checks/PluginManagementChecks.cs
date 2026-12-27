@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
+using System.Text;
 using System.Text.Json;
 using TractorTool.Contracts;
 using TractorTool.Contracts.Processes;
@@ -302,7 +303,7 @@ internal static class PluginManagementChecks
             {
                 var json = JsonSerializer.Serialize(Manifest(version), JsonOptions.Value)
                     .Replace("\"id\":", "\"Id\":").Replace("\"version\":", "\"Version\":");
-                File.WriteAllText(Path.Combine(paths.PluginRoot, "Checks.Management", version, "plugin.json"), json, System.Text.Encoding.Unicode);
+                File.WriteAllText(Path.Combine(paths.PluginRoot, "Checks.Management", version, "plugin.json"), json, Encoding.Unicode);
             }
             var current = Records(manager, paths);
             Assert(current.Single().State == PluginState.Disabled);
@@ -1033,6 +1034,7 @@ internal static class PluginManagementChecks
             Assert(manager.Snapshot.Single().Pending is null);
             Assert(manager.QueueInstall(Zip(paths), []) is null);
         });
+        CheckManifestReaders(Paths, check);
         check("Management rejects ZIP traversal and case duplicate names", () =>
         {
             var paths = Paths(); using var manager = new PluginManager(paths, compatibility);
@@ -1462,6 +1464,48 @@ internal static class PluginManagementChecks
             Assert(manager.Snapshot.Single().Pending is null && !Directory.Exists(Path.Combine(paths.DataRoot, "Plugins")));
         });
     }
+    private static void CheckManifestReaders(Func<AppPaths> newPaths, Action<string, Action> check)
+    {
+        var json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "IndependentPlugin", "plugin.json"));
+        var fixture = JsonSerializer.Deserialize<PluginManifest>(json, JsonOptions.Value)!;
+        var compatibility = new HostCompatibility("windows", "win-x64", fixture.UiApiVersion, fixture.AvaloniaVersion);
+        void Verify(string scenario, byte[] bytes, Action<Action>? reject = null) =>
+            check("Directory and ZIP manifest readers agree on " + scenario, () =>
+            {
+                var paths = newPaths();
+                var directory = Directory.CreateDirectory(Path.Combine(paths.DataRoot, fixture.Id, fixture.Version)).FullName;
+                File.WriteAllBytes(Path.Combine(directory, "plugin.json"), bytes);
+                File.Copy(typeof(IPlugin).Assembly.Location, Path.Combine(directory, fixture.EntryAssembly));
+                var zip = Path.Combine(paths.DataRoot, "fixture.zip");
+                ZipFile.CreateFromDirectory(directory, zip);
+                using var manager = new PluginManager(paths, compatibility);
+                if (reject is not null)
+                {
+                    reject(() => ManifestValidator.Read(directory));
+                    reject(() => manager.QueueInstall(zip, []));
+                    Assert(manager.Snapshot.Count == 0);
+                    return;
+                }
+                Assert(ManifestValidator.Read(directory).Name == fixture.Name);
+                Assert(manager.QueueInstall(zip, []) is null && manager.Snapshot.Single().Name == fixture.Name);
+            });
+
+        var utf8 = Encoding.UTF8.GetBytes(json);
+        Verify("UTF-8", utf8);
+        Verify("UTF-8 with BOM", [.. Encoding.UTF8.GetPreamble(), .. utf8]);
+        Verify("UTF-16 with BOM", [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(json)]);
+        var limit = Encoding.UTF8.GetBytes(json.PadRight(json.Length + 128 * 1024 - utf8.Length));
+        Verify("exactly 128 KiB", limit);
+        Verify("128 KiB plus one byte", [.. limit, (byte)' '], Reject<InvalidDataException>);
+        var invalid = utf8.ToArray();
+        invalid[Array.FindIndex(invalid, b => b >= 128)] = 0xff;
+        Verify("invalid UTF-8 in text", invalid, Reject<JsonException>);
+        foreach (var key in new[] { "id", "ID" })
+            Verify("duplicate " + key, Encoding.UTF8.GetBytes(json.Insert(1, $"\"{key}\":\"Other\",")), Reject<JsonException>);
+        Verify("reserved ID", Encoding.UTF8.GetBytes(json.Replace(fixture.Id, "CON")), Reject<InvalidDataException>);
+        Verify("invalid version", Encoding.UTF8.GetBytes(json.Replace(fixture.Version, "01.0.0")), Reject<InvalidDataException>);
+    }
+
     private static void Assert(bool condition) { if (!condition) throw new Exception("Management assertion failed"); }
     private sealed class NoProcesses : IProcessRunner
     {

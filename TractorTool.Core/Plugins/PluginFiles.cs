@@ -3,7 +3,6 @@ using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using TractorTool.Core.Storage;
 
 namespace TractorTool.Core.Plugins;
@@ -42,10 +41,8 @@ internal static class PluginFiles
         }
         var json = archive.Entries.SingleOrDefault(e => e.FullName == "plugin.json")
             ?? throw new InvalidDataException("ZIP 根目录必须包含 plugin.json。");
-        if (json.Length > 128 * 1024) throw new InvalidDataException("插件清单超过 128 KiB。");
         PluginManifest manifest;
-        using (var input = json.Open()) manifest = JsonSerializer.Deserialize<PluginManifest>(input, ManifestValidator.Json)
-            ?? throw new InvalidDataException("插件清单为空。");
+        using (var input = json.Open()) manifest = ManifestValidator.Deserialize(input, json.Length);
         AppPaths.ValidateId(manifest.Id);
         ManifestValidator.ValidateVersion(manifest.Version);
         var package = Under(stage, manifest.Id, manifest.Version);

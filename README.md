@@ -144,10 +144,11 @@ TractorTool/
 │  │  ├─ PluginDiscovery.cs                    扫描目录、校验清单并生成只读目录列表
 │  │  ├─ PluginPreparation.cs                  校验插件文件、加载入口类型和准备环境声明
 │  │  ├─ PluginHost.cs                         协调异步初始化、串行注册与停止清理
-│  │  ├─ PluginManifest.cs                     清单解析、SDK 兼容与依赖能力最低版本
-│  │  ├─ PluginPackageReferences.cs            区分当前下载声明与历史版本的清理保护
-│  │  ├─ PluginManager.cs                      活动版本、重启请求、状态提交与通知
-│  │  ├─ PluginInstallation.cs                 程序版本目录、激活、卸载与历史清理
+│  │  ├─ PluginManifest.cs                     统一读取目录与 ZIP 清单，校验声明和 SDK 兼容性
+│  │  ├─ PluginFiles.cs                        校验 ZIP、暂存插件文件并检查入口程序集
+│  │  ├─ PluginPackageReferences.cs            发现完成后重建当前、待装和回退版本的依赖引用
+│  │  ├─ PluginManager.cs                      维护重启变更、按批保存加载结果并通知订阅者
+│  │  ├─ PluginInstallation.cs                 版本激活、卸载及历史清理的目录归属核对
 │  │  ├─ PluginHistoryCleanup.cs               预览历史版本并提交清理请求
 │  │  └─ PluginRecoverySnapshots.cs            插件数据备份、回退和迁移时的快照校验
 │  ├─ Packages/                                工具、原生运行库与语言环境
@@ -171,8 +172,8 @@ TractorTool/
 │  ├─ Storage/                                 数据路径、JSON 存储、实例锁与数据迁移
 │  │  ├─ DataRootMigration.cs                  迁移请求、启动恢复与数据根切换
 │  │  ├─ MigrationTarget.cs                    目标归属、迁移标记和清单持久化
-│  │  ├─ MigrationFiles.cs                     清点文件、复制和校验摘要
-│  │  ├─ LanguageEnvironmentDataMigration.cs   协调两种语言环境在目标目录重建
+│  │  ├─ MigrationFiles.cs                     清点数据根或指定子树、复制文件和校验摘要
+│  │  ├─ LanguageEnvironmentDataMigration.cs   在目标路径重建语言环境、逐个记录进度和复验
 │  │  └─ MigrationSourceCleanup.cs             切换后复验目标并按清单清理旧数据
 │  └─ Logging/                                 日志事件、内存记录与文件滚动保留
 ├─ TractorTool.UI/                             宿主与插件共用的 Avalonia UI SDK
@@ -184,6 +185,7 @@ TractorTool/
 ├─ Plugins/                                    独立工具插件源码，不属于框架业务
 ├─ tests/                                      核心、插件、UI 检查与独立装载夹具
 ├─ scripts/                                    构建、发布、插件打包与产物校验
+│  └─ Read-PluginManifest.ps1                  随包发现、独立打包和 ZIP 校验共用的清单预检
 ├─ packaging/                                  安装器、分发说明与许可资料
 ├─ .github/workflows/                          调用统一脚本的 CI 与标签发布流程
 ├─ Docs/                                       需求、架构、接入规范与开发验收文档

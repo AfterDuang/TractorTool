@@ -14,6 +14,8 @@
 
 | 阶段 | 记录 |
 | --- | --- |
+| 宿主与分发 | [E190 · 清单读取与打包预检（2026-12-27）](#evidence-manifest-readers) |
+| 宿主 | [E189 · 启动提交与迁移清点（2026-12-27）](#evidence-startup-migration-scans) |
 | 宿主 | [E188 · 插件备份与依赖管理（2026-12-26）](#evidence-snapshot-consent) |
 | 外部依赖 | [E187 · Python 和 Node 环境复验性能（2026-12-26）](#evidence-environment-inventory) |
 | 正式发布 | [E186 · 2.0.2 版本准备（2026-12-25）](#evidence-release-202) |
@@ -226,6 +228,24 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 证据目录为 `artifacts/e119-video-icon`。首次构建因 Tee-Object 的相对日志路径随脚本 Push-Location 改变而未完成打包；改用绝对日志路径、另一个新输出目录后，Build-Plugin.ps1 引用 E117 发布 SDK 独立构建成功，build.log 记录 0 警告/0 错误。交付 `package/TractorTool.VideoExport-0.5.7.zip`；static-checks.json 核对 ZIP 11 文件、根清单、资源/许可、SHA256 和无共享 DLL 副本，380 个 SDK 原文件哈希未变。ZIP SHA256 为 `0C2BD634BF8DCF8F8AE6CFDA3A29C1174707C4A3501BE187B424C02B81B53036`。
 
 已查看 icon-preview.png 的浅深背景 24/32 像素素材，轮廓可辨且无裁切；未运行应用、检查程序、媒体处理或 UI 自动化，未安装更新/改用户数据/重建整包。真实导航与设置图标仍由用户确认；保留剪贴板插件和 IDE 并行修改。
+
+<a id="evidence-manifest-readers"></a>
+
+## E190 清单读取与打包预检（2026-12-27）
+
+接续 E189。宿主的目录、ZIP 与历史清理共用清单读取实现，清理只核对归属。PowerShell 的随包发现、独立构建和成品校验共用预检，复用独立插件样本覆盖编码、128 KiB 边界、重复字段和身份。子代理复核发现根清单大小写与入口 DLL 漏检，构建输出和 ZIP 均已补查并复核。
+
+首次新增 ZIP 夹具在归档写入完成前读取条目，触发长度不一致。改为关闭写入端后以只读方式重开。PowerShell 7.6.9 运行 `./tests/DistributionPluginsChecks.ps1` 通过，含清单错名与入口缺失，见 `artifacts/e189-31e1b3/distribution.txt`。另用 `./scripts/Get-DistributionPlugins.ps1 -Repository .` 读到 6 个随包工程。
+
+最终 `./scripts/Verify-PluginHost.ps1` 在隔离目录通过，Core 474/474、发布宿主离屏集成 126/126，含 E189 的批量保存失败重试。独立插件使用发布 SDK 构建和安装，235 个宿主文件哈希不变。证据位于 `artifacts/plugin-host-20261227-164240-ecad0e/`。未启动真实主窗口，未执行完整正式分发、远端 CI 或 PowerShell 7.4 实测。
+
+<a id="evidence-startup-migration-scans"></a>
+
+## E189 启动提交与迁移清点（2026-12-27）
+
+基于 `Dev / 6bd76cf`。首次发现前只失效依赖引用，初始化收尾按批保存变更结果。每次刷新只读取一次保留版本的语言环境输入。复核后先收集待装和回退引用，避免活动插件锁文件损坏使它们消失。迁移每次重建后只清点对应环境，最终全量复验仍能发现其他目录的异常。
+
+宿主及两个检查工程 Debug 编译通过。首次 `dotnet run --no-build --project tests/TractorTool.Checks` 在沙箱内创建 Windows 目录连接失败。使用新的临时目录在沙箱外重跑通过 464/464，含引用更新、局部清点、最终拦截和中断恢复，见 `artifacts/e189-31e1b3/core-retry.txt`。加载结果整批提交用例随下一批离屏集成检查验证。
 
 <a id="evidence-snapshot-consent"></a>
 

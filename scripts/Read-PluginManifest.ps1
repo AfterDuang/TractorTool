@@ -3,8 +3,10 @@ using namespace System.Collections.Generic
 using namespace System.Text.Json
 param(
     [Parameter(Mandatory, ParameterSetName = 'File')][string]$Path,
+    [Parameter(Mandatory, ParameterSetName = 'Zip')][IO.Compression.ZipArchiveEntry]$Entry,
     [Parameter(Mandatory, ParameterSetName = 'Text')][string]$Json
 )
+$ErrorActionPreference = 'Stop'
 # Only project fields consumed by build and verification. JsonSerializerDefaults.Web matches Core:
 # schema properties ignore case, while plugin-defined tool IDs are ordinal dictionary keys.
 class ReleasePackageTool {
@@ -56,43 +58,98 @@ class ReleaseNodeEnvironment {
 class ReleasePluginManifest {
     [int]$SchemaVersion
     [string]$Id
+    [string]$Name
     [string]$Version
+    [string]$EntryAssembly
+    [string]$EntryType
     [string]$ApiVersion
     [string]$AvaloniaVersion
     [string]$UiApiVersion
-    [ReleasePackageDependency[]]$Dependencies
+    [string[]]$SupportedPlatforms
+    [ReleasePackageDependency[]]$Dependencies = @()
     [ReleasePythonEnvironment[]]$PythonEnvironments = @()
     [ReleaseNodeEnvironment[]]$NodeEnvironments = @()
 }
-if ($PSCmdlet.ParameterSetName -eq 'File') { $Json = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop }
+function Read-ManifestText([IO.Stream]$Stream, [long]$Length) {
+    if ($Length -gt 128KB) { throw '插件清单超过 128 KiB。' }
+    $bytes = [byte[]]::new($Length)
+    $Stream.ReadExactly($bytes, 0, $bytes.Length)
+    if ($Stream.ReadByte() -ne -1) { throw '插件清单大小与声明不一致。' }
+    $reader = [IO.StreamReader]::new([IO.MemoryStream]::new($bytes), [Text.UTF8Encoding]::new($true, $true), $true)
+    try { $reader.ReadToEnd() }
+    catch [Text.DecoderFallbackException] { throw '插件清单编码无效。' }
+    finally { $reader.Dispose() }
+}
+# PowerShell 7.4 lacks JsonSerializerOptions.AllowDuplicateProperties.
+function Assert-UniqueFields([JsonElement]$Element, [bool]$IsMap = $false) {
+    if ($Element.ValueKind -eq [JsonValueKind]::Array) {
+        foreach ($item in $Element.EnumerateArray()) { Assert-UniqueFields $item }
+    } elseif ($Element.ValueKind -eq [JsonValueKind]::Object) {
+        $comparer = if ($IsMap) { [StringComparer]::Ordinal } else { [StringComparer]::OrdinalIgnoreCase }
+        $keys = [HashSet[string]]::new($comparer)
+        foreach ($field in $Element.EnumerateObject()) {
+            if (!$keys.Add($field.Name)) { throw "插件清单 JSON 字段重复：$($field.Name)" }
+            if ($field.Value.ValueKind -in [JsonValueKind]::Object, [JsonValueKind]::Array) {
+                Assert-UniqueFields $field.Value (!$IsMap -and $field.Name -in 'tools', 'libraries', 'files')
+            }
+        }
+    }
+}
+if ($PSCmdlet.ParameterSetName -eq 'File') {
+    $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    $stream = [IO.File]::OpenRead($Path)
+    try { $Json = Read-ManifestText $stream $stream.Length } finally { $stream.Dispose() }
+} elseif ($PSCmdlet.ParameterSetName -eq 'Zip') {
+    $stream = $Entry.Open()
+    try { $Json = Read-ManifestText $stream $Entry.Length } finally { $stream.Dispose() }
+} elseif ([Text.Encoding]::UTF8.GetByteCount($Json) -gt 128KB) { throw '插件清单超过 128 KiB。' }
 try {
-    $manifest = [JsonSerializer]::Deserialize($Json, [ReleasePluginManifest], [JsonSerializerOptions]::new([JsonSerializerDefaults]::Web))
+    $document = [JsonDocument]::Parse($Json, [JsonDocumentOptions]::new())
+    try {
+        Assert-UniqueFields $document.RootElement
+        $manifest = [JsonSerializer]::Deserialize($document.RootElement, [ReleasePluginManifest], [JsonSerializerOptions]::new([JsonSerializerDefaults]::Web))
+    } finally { $document.Dispose() }
 } catch [JsonException] {
     throw [IO.InvalidDataException]::new("插件清单 JSON 无效。$($_.Exception.Message)", $_.Exception)
 }
 if ($null -eq $manifest) { throw '插件清单 JSON 为空。' }
-# Identity-only source discovery does not require an API. Check any declared version once,
-# then apply feature floors to its numeric minor, including versions after 1.9.
-$currentApi = [version]'1.11'
-$apiMinor = -1
-if ($manifest.ApiVersion) {
-    $api = $manifest.ApiVersion -as [version]
-    if ($null -eq $api -or $api.Major -ne $currentApi.Major -or $api.Build -ne -1 -or $api -gt $currentApi -or
-        ![string]::Equals($api.ToString(), $manifest.ApiVersion, [StringComparison]::Ordinal)) {
-        throw "插件 API 版本无效或不受支持：$($manifest.ApiVersion)，当前支持至 $currentApi。"
-    }
-    $apiMinor = $api.Minor
+function Test-StableId([string]$Id) {
+    $Id -cmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$' -and !$Id.EndsWith('.') -and
+        $Id -notmatch '^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|$)'
 }
+function Get-ApiMinor([string]$Name, [string]$Requested, [version]$Current) {
+    $api = $Requested -as [version]
+    if ($null -eq $api -or $api.Major -ne $Current.Major -or $api.Build -ne -1 -or $api -gt $Current -or
+        ![string]::Equals($api.ToString(), $Requested, [StringComparison]::Ordinal)) {
+        throw "$Name 版本无效或不受支持：$Requested，当前支持至 $Current。"
+    }
+    $api.Minor
+}
+$version = $manifest.Version -as [version]
+if ($manifest.SchemaVersion -ne 1 -or !(Test-StableId $manifest.Id) -or $null -eq $version -or
+    $version.Build -lt 0 -or $version.Revision -ne -1 -or !$version.ToString().Equals($manifest.Version)) {
+    throw "插件清单身份无效：$($manifest.Id) / $($manifest.Version)"
+}
+if ([string]::IsNullOrWhiteSpace($manifest.Name) -or [string]::IsNullOrWhiteSpace($manifest.EntryType) -or
+    [string]::IsNullOrWhiteSpace($manifest.AvaloniaVersion) -or !$manifest.SupportedPlatforms.Length -or
+    $null -eq $manifest.Dependencies) { throw '插件清单缺少名称、入口类型、SDK 版本或有效的平台和依赖列表。' }
+foreach ($platform in $manifest.SupportedPlatforms) {
+    if ([string]::IsNullOrWhiteSpace($platform)) { throw '插件平台声明无效。' }
+}
+$apiMinor = Get-ApiMinor '插件 API' $manifest.ApiVersion '1.11'
+$null = Get-ApiMinor 'UI API' $manifest.UiApiVersion '1.6'
 function Assert-PackageRelativePath([string]$Value) {
-    if ([string]::IsNullOrWhiteSpace($Value) -or $Value.Length -gt 240) { throw '依赖入口路径为空或过长。' }
+    if ([string]::IsNullOrWhiteSpace($Value) -or $Value.Length -gt 240) { throw '包内路径为空或过长。' }
     $parts = $Value.Replace('\', '/').Split('/')
-    if ($parts.Count -gt 32) { throw '依赖入口路径层级过多。' }
+    if ($parts.Count -gt 32) { throw '包内路径层级过多。' }
     foreach ($part in $parts) {
         if (!$part -or $part -in @('.', '..') -or $part -match '[. ]$|[<>:"|?*\x00-\x1F]|^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|$)') {
-            throw "依赖入口必须是安全的包内相对路径：$Value"
+            throw "必须是安全的包内相对路径：$Value"
         }
     }
 }
+Assert-PackageRelativePath $manifest.EntryAssembly
+if (!$manifest.EntryAssembly.EndsWith('.dll', [StringComparison]::OrdinalIgnoreCase)) { throw '入口程序集必须为包内 DLL 相对路径。' }
 foreach ($dependency in $manifest.Dependencies) {
     if ($apiMinor -lt 2) { throw '外部依赖需要 API 1.2 或更高。' }
     $kinds = [HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -190,7 +247,7 @@ function Assert-EnvironmentInputs($Environment, [string]$Kind, [string]$ProjectN
     }
     if ($null -eq $Environment.Description -or $Environment.Description.Length -gt 1000) { throw "$Kind 环境用途说明无效。" }
     if ($verifyInputFiles) {
-        $packageRoot = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))
+        $packageRoot = [IO.Path]::GetDirectoryName($Path)
         foreach ($descriptor in @(@($Environment.Project, $Environment.ProjectSha256), @($Environment.Lock, $Environment.LockSha256))) {
             $inputPath = Join-Path $packageRoot $descriptor[0]
             $item = Get-Item -LiteralPath $inputPath -Force -ErrorAction Stop
@@ -211,8 +268,7 @@ foreach ($kind in @('Python', 'Node')) {
     if ($kind -eq 'Node' -and $apiMinor -lt 10) { throw 'Node 环境需要 API 1.10 或更高。' }
     $environmentIds = [HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($environment in $environments) {
-        if ($null -eq $environment -or $environment.Id -cnotmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$' -or
-            $environment.Id.EndsWith('.') -or $environment.Id -match '^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|$)' -or
+        if ($null -eq $environment -or !(Test-StableId $environment.Id) -or
             !$environmentIds.Add($environment.Id)) { throw "$kind 环境标识无效或重复。" }
         $source = $null
         if ($environment.Source.Length -gt 2048 -or ![Uri]::TryCreate($environment.Source, [UriKind]::Absolute, [ref]$source) -or

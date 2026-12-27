@@ -1,8 +1,12 @@
 # TractorTool 开发上下文
 
-更新日期：2026-12-26。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
+更新日期：2026-12-27。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
 
 ## 1. 当前工作
+
+**清单读取**　[E190](PROJECT_HISTORY.md#evidence-manifest-readers) 接续 E189（`Dev / 1283c88`）。变更清单规则时同时核对 [ManifestValidator](../TractorTool.Core/Plugins/PluginManifest.cs) 与 [打包预检](../scripts/Read-PluginManifest.ps1)。两边共用独立插件样本，历史清理仍只检查版本归属。
+
+**启动与迁移**　[E189](PROJECT_HISTORY.md#evidence-startup-migration-scans) 仅合并初始化结束后的结果写入。移动程序和用户数据前的阶段记录、切换数据根前的全量复验及清理前复查仍须分别执行。
 
 **宿主**　[E188](PROJECT_HISTORY.md#evidence-snapshot-consent) 核对升级回退后的嵌套文件与空目录、取消申请后立即重试的安装确认，以及插件重试成功后设置页的错误提示是否消失。[E187](PROJECT_HISTORY.md#evidence-environment-inventory) 的 Python / Node 环境复验优化已有用户正向反馈。
 

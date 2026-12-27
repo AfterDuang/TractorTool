@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | [Build-Distribution.ps1](Build-Distribution.ps1) | **完整分发总入口**：自动识别插件，发布宿主与独立插件、收集许可、打 ZIP、生成版本及 SHA256 信息并校验；提供 CompilerPath 时同时生成安装包 | 日常发布；VS Code 菜单和 CI 都调用它 |
 | [Get-DistributionPlugins.ps1](Get-DistributionPlugins.ps1) | 扫描 Plugins 一级子目录的 plugin.json 与同目录工程，校验路径和身份，不编译或加载 DLL | 完整分发的前置校验，在创建输出前完成 |
+| [Read-PluginManifest.ps1](Read-PluginManifest.ps1) | 读取文件或 ZIP 条目，预检清单身份、入口、协议版本和依赖声明 | 随包发现、独立构建和分发校验共用 |
 | [Build-Installer.ps1](Build-Installer.ps1) | 把**已有且校验通过的分发 ZIP**编译成 setup.exe，附带 installer.json 来源信息及 SHA256SUMS；不运行生成的安装器 | 完整发布时自动调用；也可对已有 ZIP 单独生成安装包，无需重编宿主 |
 | [Build-Plugin.ps1](Build-Plugin.ps1) | 引用发布 SDK 独立构建插件，复制随包 MVVM 许可与插件自备 Licenses，输出 ZIP/.sha256 并拒绝共享 DLL 副本 | 不要求使用 MVVM；完整分发及宿主验证也调用 |
 | [Export-DependencyNotices.ps1](Export-DependencyNotices.ps1) | 根据宿主实际还原/发布依赖，收集第三方许可原文、NuGet 元数据和 dependencies.json；材料缺失则失败 | 完整分发自动调用，平时不用单独运行 |
@@ -71,7 +72,9 @@ Build-Plugin 从目标宿主的 `TractorTool.deps.json` 读取 Avalonia 版本�
 
 Build-Plugin 不要求 CommunityToolkit.Mvvm。仅在输出实际包含该 DLL 时，从唯一还原版本复制许可和第三方通知；元数据或原文缺失仍拒绝打包。插件自备 `Licenses/` 始终保留，其他私有 NuGet/原生库的许可由插件作者维护，脚本不声称自动收集全部许可。宿主依赖许可由 Export-DependencyNotices 负责。Verify-PluginHost 使用不依赖 MVVM 的 IndependentPlugin 走同一个打包入口，再验证宿主装载。
 
-[Read-PluginManifest](Read-PluginManifest.ps1) 按主、次版本预检声明的 API 上限和依赖能力下限。脚本可独立使用，无需加载 Core。[分发夹具](../tests/DistributionPluginsChecks.ps1) 核对脚本上限与 Contracts，并覆盖各能力边界。升级 API 时同步核对[宿主兼容规则](../TractorTool.Core/Plugins/PluginManifest.cs)。
+[Read-PluginManifest](Read-PluginManifest.ps1) 在解码前按文件或 ZIP 条目的展开字节数限制清单大小，检查重复字段、身份、入口相对路径、API 与 UI API 版本及依赖能力下限。构建前允许入口 DLL 尚未生成，构建后和 ZIP 校验均要求根目录的 `plugin.json` 名称大小写准确且入口 DLL 存在。
+
+脚本可独立运行，无需加载 Core。[分发夹具](../tests/DistributionPluginsChecks.ps1) 与 [Core 检查](../tests/TractorTool.Checks/PluginManagementChecks.cs) 复用同一份清单验证编码、大小和身份边界。升级 API 时同步核对[宿主兼容规则](../TractorTool.Core/Plugins/PluginManifest.cs)，分发夹具从 Contracts 和 UI 源码核对两个版本上限。
 
 语言环境还会核对项目和锁文件的路径及摘要。对声明相应语言环境的插件，Build-Plugin 与 Verify-Distribution 拒绝携带对应的已安装解释器、包管理器或 node_modules。这些文件检查不下载或执行 Python/Node 环境，接入规则见[插件依赖分类](../Docs/PLUGIN_DEVELOPMENT.md#dependency-kinds)。
 

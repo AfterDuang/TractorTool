@@ -36,6 +36,8 @@ flowchart TD
 
 插件 ZIP 包含根清单 `plugin.json`、入口 DLL、私有依赖、资源和许可。清单先于代码校验；禁用、不兼容或损坏的插件只显示元数据，不执行入口。字段与版本兼容规则只维护在[清单规范](PLUGIN_DEVELOPMENT.md#2-插件清单与兼容性)。
 
+目录发现、ZIP 安装和历史清理共用 [ManifestValidator](../TractorTool.Core/Plugins/PluginManifest.cs) 读取清单，在解码前限制字节数。发现和安装继续校验声明，安装还要核对包内文件与宿主兼容性。历史清理只核对清单 ID、版本与目录归属，旧版本无需满足当前 SDK 或依赖要求。
+
 管理状态明确选定活动版本；未管理的同 ID 多版本报冲突，不猜测最高版本。有效的外部依赖声明不要求预先安装，缺包或来源不可用在实际申请时处理，不阻止页面加载。清单值不作为 shell 命令执行。
 
 ### 2.2 公开扩展点
@@ -345,6 +347,8 @@ UI 选型、参考源码与历史比较归[参考调研](PROJECT_HISTORY.md#ui-r
 动态插件宿主采用 Windows x64 自包含目录。本地与 [CI](../.github/workflows/distribution.yml) 共用 [Build-Distribution](../scripts/Build-Distribution.ps1)，先发布宿主，再引用该 SDK 独立构建插件、核对宿主文件哈希并组包。分发校验从随包插件的下载声明识别外部工具，按包 ID、版本和平台关联消费者，按 SHA‑256 识别下载归档。宿主数据目录、测试夹具和已下载工具均排除在分发之外。动态装载要求保留完整的运行时程序集，构建保持目录布局并关闭 Native AOT 和裁剪。
 
 随包插件从仓库 `Plugins` 一级子目录自动发现，以同目录 `plugin.json` 和唯一 `.csproj` 识别，不维护额外名单或按名称/数量写分支；预检后从各插件清单取得身份，构建结果写入 `release.json.plugins`。产物校验和安装器消费本次快照，不依赖后来修改的源码目录；扫描边界见[脚本说明](../scripts/README.md#随包插件自动识别)。
+
+发现、独立构建和成品 ZIP 校验共用 [PowerShell 清单预检](../scripts/Read-PluginManifest.ps1)，无需加载 Core 或插件程序集。构建输出和成品 ZIP 均须包含名称准确的根清单和声明的入口 DLL。宿主和脚本使用[同一份独立插件清单](../tests/IndependentPlugin/plugin.json)生成正反用例，核对读取边界。
 
 产物包含 ZIP、哈希、版本/源码和逐文件清单。宿主第三方许可按实际还原/发布依赖收集，材料缺失即失败；插件打包仅自动补齐实际随包的 MVVM 许可并保留作者提供的 Licenses，其他私有库许可由作者维护，详见[脚本边界](../scripts/README.md#插件打包的现有适用范围)。
 

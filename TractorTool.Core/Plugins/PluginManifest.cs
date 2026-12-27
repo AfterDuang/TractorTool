@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using TractorTool.Contracts;
@@ -84,7 +85,24 @@ public sealed record HostCompatibility(string Platform, string Rid, string UiApi
 
 public static class ManifestValidator
 {
-    internal static JsonSerializerOptions Json { get; } = new(JsonOptions.Value) { AllowDuplicateProperties = false };
+    private static readonly JsonSerializerOptions Json = new(JsonOptions.Value) { AllowDuplicateProperties = false };
+    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true);
+
+    // Bound the decompressed bytes before decoding. Recognize BOMs from older manifests.
+    internal static PluginManifest Deserialize(Stream input, long length)
+    {
+        if (length > 128 * 1024) throw new InvalidDataException("插件清单超过 128 KiB。");
+        var bytes = new byte[(int)length];
+        input.ReadExactly(bytes);
+        if (input.ReadByte() != -1) throw new InvalidDataException("插件清单大小与声明不一致。");
+        using var reader = new StreamReader(new MemoryStream(bytes), Utf8, detectEncodingFromByteOrderMarks: true);
+        try
+        {
+            return JsonSerializer.Deserialize<PluginManifest>(reader.ReadToEnd(), Json)
+                ?? throw new InvalidDataException("插件清单为空。");
+        }
+        catch (DecoderFallbackException ex) { throw new JsonException("插件清单编码无效。", ex); }
+    }
 
     public static PluginManifest Read(string directory)
     {
@@ -99,9 +117,8 @@ public static class ManifestValidator
         var path = Path.Combine(directory, "plugin.json");
         CheckNoLinks(directory);
         CheckNoLinks(path);
-        if (new FileInfo(path).Length > 128 * 1024) throw new InvalidDataException("插件清单超过 128 KiB。");
-        var manifest = JsonSerializer.Deserialize<PluginManifest>(File.ReadAllText(path), Json)
-            ?? throw new InvalidDataException("清单为空。");
+        using var input = File.OpenRead(path);
+        var manifest = Deserialize(input, input.Length);
         Validate(manifest, directory);
         return manifest;
     }
