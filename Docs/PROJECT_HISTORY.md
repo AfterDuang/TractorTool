@@ -14,6 +14,7 @@
 
 | 阶段 | 记录 |
 | --- | --- |
+| 宿主 | [E199 · Python 与 Node 环境跨版本复用（2026-12-29）](#evidence-environment-reuse) |
 | 分发 | [E194 · MPL-2.0 许可与源码说明（2026-12-27）](#evidence-mpl-distribution) |
 | 分发 | [E193 · 本地与 CI 分发入口（2026-12-27）](#evidence-distribution-entry) |
 | 分发 | [E192 · 插件 ZIP 与宿主文件清单（2026-12-27）](#evidence-plugin-archive-policy) |
@@ -232,6 +233,17 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 证据目录为 `artifacts/e119-video-icon`。首次构建因 Tee-Object 的相对日志路径随脚本 Push-Location 改变而未完成打包；改用绝对日志路径、另一个新输出目录后，Build-Plugin.ps1 引用 E117 发布 SDK 独立构建成功，build.log 记录 0 警告/0 错误。交付 `package/TractorTool.VideoExport-0.5.7.zip`；static-checks.json 核对 ZIP 11 文件、根清单、资源/许可、SHA256 和无共享 DLL 副本，380 个 SDK 原文件哈希未变。ZIP SHA256 为 `0C2BD634BF8DCF8F8AE6CFDA3A29C1174707C4A3501BE187B424C02B81B53036`。
 
 已查看 icon-preview.png 的浅深背景 24/32 像素素材，轮廓可辨且无裁切；未运行应用、检查程序、媒体处理或 UI 自动化，未安装更新/改用户数据/重建整包。真实导航与设置图标仍由用户确认；保留剪贴板插件和 IDE 并行修改。
+
+<a id="evidence-environment-reuse"></a>
+
+## E199 Python 与 Node 环境跨版本复用（2026-12-29）
+
+基于 `Dev / f3b9c80`。核对 AI 字幕 0.2.0、0.3.0 本地 ZIP 与 0.3.1 源码，两个环境的插件及环境 ID、运行时、来源、项目和锁文件摘要一致。保留原安装身份和目录，申请、引用及清理共用同一副本选择规则。子代理复核后补充就绪优先及损坏记录隔离用例，复查通过。
+
+- 首轮沙箱内运行 `./scripts/Verify-PluginHost.ps1`，Core 455 项通过、21 项失败。临时目录链接创建受限，包含依赖链接的迁移用例。日志为 `artifacts/env-reuse-20261229-230516.log`。
+- 在沙箱外用新临时目录重跑同一脚本，Core 478/478、发布宿主离屏集成 126/126，237 个宿主文件哈希不变。覆盖离线复用、项目与锁文件变化、来源隔离、回退引用、跨版本等待与取消、旧副本清理和异常副本选择。证据在 `artifacts/plugin-host-20261229-230713-a86bd1/`，汇总日志为 `artifacts/env-reuse-20261229-230713.log`。
+
+未启动真实主窗口、下载模型或操作用户的已装环境。AI 字幕的实际推理和大环境升级仍需实机验收。
 
 <a id="evidence-mpl-distribution"></a>
 

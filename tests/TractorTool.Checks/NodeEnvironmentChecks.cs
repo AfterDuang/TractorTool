@@ -147,6 +147,62 @@ internal static class NodeEnvironmentChecks
             finally { runner.Release.TrySetResult(); lease.Dispose(); await running; }
         });
 
+        Test("legacy duplicates select the latest compatible version across restarts and permit manual cleanup", async path =>
+        {
+            var old = WriteFixture(path, pluginVersion: "1.0.9");
+            var current = WriteFixture(path, pluginVersion: "1.0.10");
+            var mirror = WriteFixture(path, pluginVersion: "1.0.11", source: "https://npm.example.org/");
+            var previous = old.Environment.Definition;
+            var latest = current.Environment.Definition;
+            using var handler = new NoNetwork(); using var http = new HttpClient(handler);
+            foreach (var restart in new[] { false, true })
+            {
+                await using var service = new NodeEnvironmentService(old.Packages, "win-x64", http, new NoRunner(), new Log(),
+                    _ => throw new Exception("Offline reuse queried a source."));
+                service.UpdateReferences(restart ? [latest, previous] : [previous, latest], true, "");
+                var items = service.GetEnvironments();
+                var selected = items.Single(item => !item.CanRemove);
+                Require(selected.Identity == latest.Identity && selected.RequiredBy.Count == 2);
+                Require(items.Single(item => item.Identity == previous.Identity).RequiredBy.Count == 0);
+                using (var lease = await service.TryRequestAsync(previous, "NodeFixture"))
+                    Require(lease?.Directory == Path.Combine(current.Generation, "environment"));
+                if (!restart) continue;
+
+                await service.RemoveAsync(previous.Identity);
+                Require(!Directory.Exists(old.Identity) && Directory.Exists(current.Generation) && Directory.Exists(mirror.Generation));
+                service.UpdateReferences([previous], true, "");
+                Require(service.GetEnvironments().Single(item => !item.CanRemove).Identity == latest.Identity);
+                Require(handler.Calls == 0);
+            }
+        });
+
+        foreach (var damaged in new[] { false, true })
+        Test("a healthy older copy protects the new version when its record is " + (damaged ? "unreadable" : "awaiting revalidation"), async path =>
+        {
+            var old = WriteFixture(path);
+            var current = WriteFixture(path, pluginVersion: "1.1.0");
+            var requested = current.Environment.Definition;
+            var record = Path.Combine(current.Identity, "environment.json");
+            if (damaged) Write(record, "{invalid json");
+            using var http = new HttpClient(new NoNetwork());
+            await using var service = new NodeEnvironmentService(old.Packages, "win-x64", http, new NoRunner(), new Log(),
+                _ => throw new Exception("Offline reuse queried a source."));
+            service.UpdateReferences([requested], true, "");
+            if (!damaged)
+            {
+                var payload = Path.Combine(current.Generation, "node", $"node-v{requested.NodeVersion}-win-x64", "node.exe");
+                using var held = new FileStream(payload, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                await Reject<IOException>(() => service.TryRequestAsync(requested, "NodeFixture"));
+            }
+
+            var selected = service.GetEnvironments().Single(item => !item.CanRemove);
+            Require(selected.Identity == old.Environment.Definition.Identity && selected.RequiredBy.Count == 1);
+            await Reject<InvalidOperationException>(() => service.RemoveAsync(selected.Identity));
+            using var lease = await service.TryRequestAsync(requested, "NodeFixture");
+            Require(lease?.Directory == Path.Combine(old.Generation, "environment"));
+            if (damaged) Require(service.Error.Contains(current.Identity) && File.ReadAllText(record) == "{invalid json");
+        });
+
         Test("migration validation compares reloaded definitions by value", async path =>
         {
             var fixture = WriteFixture(path);
@@ -559,7 +615,8 @@ internal static class NodeEnvironmentChecks
 
     internal sealed record Fixture(string Packages, string Identity, string Generation, NodeMigrationEnvironment Environment);
 
-    internal static Fixture WriteFixture(string root, string pluginId = "NodeFixture")
+    internal static Fixture WriteFixture(string root, string pluginId = "NodeFixture", string pluginVersion = "1.0.0",
+        string source = NodeEnvironmentDefinitions.NpmUrl)
     {
         var input = Path.Combine(root, "node-input");
         const string project = "{\"name\":\"node-fixture\",\"version\":\"1.0.0\",\"private\":true}";
@@ -567,9 +624,9 @@ internal static class NodeEnvironmentChecks
         Write(Path.Combine(input, "package.json"), project); Write(Path.Combine(input, "pnpm-lock.yaml"), locked);
         var definition = NodeEnvironmentDefinitions.Snapshot(new()
         {
-            Id = "worker", NodeVersion = NodeEnvironmentDefinitions.SupportedNodeVersion,
+            Id = "worker", NodeVersion = NodeEnvironmentDefinitions.SupportedNodeVersion, Source = source,
             Project = "package.json", Lock = "pnpm-lock.yaml", ProjectSha256 = Digest(project), LockSha256 = Digest(locked)
-        }, pluginId, "1.0.0", "Node fixture", input, "win-x64");
+        }, pluginId, pluginVersion, "Node fixture", input, "win-x64");
         var environment = new NodeMigrationEnvironment(Path.Combine("Node", "Environments", definition.PluginId, definition.Identity), definition);
         return WriteInstalled(Path.Combine(root, "Packages"), environment);
     }

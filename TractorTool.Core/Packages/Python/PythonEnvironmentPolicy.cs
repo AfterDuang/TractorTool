@@ -11,6 +11,9 @@ internal sealed class PythonEnvironmentPolicy : EnvironmentPolicy<PythonEnvironm
     internal override string OwnerPrefix => "Python";
     internal override bool CacheCleanerNeedsRuntime => true;
     internal override void Validate(PythonEnvironmentDefinition definition) => PythonEnvironmentDefinitions.Validate(definition);
+    internal override bool SameInputs(PythonEnvironmentDefinition installed, PythonEnvironmentDefinition requested) =>
+        installed == requested with { Identity = installed.Identity, PluginVersion = installed.PluginVersion,
+            PluginName = installed.PluginName, Description = installed.Description };
     internal override string RuntimePath(string generation, PythonEnvironmentDefinition definition) =>
         Path.Combine(RuntimeDirectory(generation), "Scripts", "python.exe");
     internal override void PrepareGenerationRemoval(string generation, PythonEnvironmentDefinition definition) =>

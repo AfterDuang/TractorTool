@@ -102,19 +102,53 @@ internal static class PythonEnvironmentChecks
                 handler.Calls == 0 && runner.Calls == 0);
         });
 
-        Test("installed environment reuses offline with no source or consent access", async path =>
+        Test("an upgrade reuses the installed environment offline and protects it after rollback references expire", async path =>
         {
             var fixture = WriteFixture(path);
+            var upgrade = WriteDefinition(path, fixture.Definition.PluginId, "1.1.0") with
+            {
+                PluginName = "新版插件", Description = "新版说明"
+            };
             using var handler = new NoNetwork(); using var http = new HttpClient(handler);
             var process = new NoProcesses(); var confirmations = 0; var sourceQueries = 0;
             await using var service = new PythonEnvironmentService(fixture.PackageRoot, "win-x64", http, process, new Log(),
                 _ => { sourceQueries++; return false; });
-            service.UpdateReferences([fixture.Definition], true, "");
             service.ConfirmInstallAsync = (_, _) => { confirmations++; return Task.FromResult(false); };
-            using var lease = await service.TryRequestAsync(fixture.Definition, "Fixture.Plugin");
-            Require(lease is not null && lease.PythonPath == Path.Combine(fixture.Generation!, "environment", "Scripts", "python.exe"));
+            service.UpdateReferences([fixture.Definition, upgrade], true, "");
+            Require(service.GetEnvironments().Single().RequiredBy.Count == 2);
+            service.UpdateReferences([upgrade], true, "");
+            var installed = service.GetEnvironments().Single();
+            Require(installed.Identity == fixture.Definition.Identity && installed.Phase == PackagePhase.Ready &&
+                !installed.CanRemove && installed.RequiredBy.Single() == "新版插件 (1.1.0)");
+            await Throws<InvalidOperationException>(() => service.RemoveAsync(installed.Identity));
+            using (var lease = await service.TryRequestAsync(upgrade, "Fixture.Plugin"))
+                Require(lease?.PythonPath == Path.Combine(fixture.Generation!, "environment", "Scripts", "python.exe"));
             Require(handler.Calls == 0 && process.Calls == 0 && confirmations == 0 && sourceQueries == 0);
-            Require(service.GetEnvironments().Single().Phase == PackagePhase.Ready);
+            Require(PythonEnvironmentService.ReadMigrationEnvironments(fixture.PackageRoot).Single().Definition == fixture.Definition);
+        });
+
+        Test("a different plugin, environment ID, project or lock cannot claim an installed environment", async path =>
+        {
+            var fixture = WriteFixture(path);
+            var original = fixture.Definition;
+            using var http = new HttpClient(new NoNetwork());
+            await using var service = Create(fixture, http, new NoProcesses());
+            foreach (var changed in new[]
+            {
+                WriteDefinition(path, "Other.Plugin", "1.1.0"),
+                WriteDefinition(path, original.PluginId, "1.1.0", id: "other"),
+                WriteDefinition(path, original.PluginId, "1.1.0", project: original.ProjectText + "\n"),
+                WriteDefinition(path, original.PluginId, "1.1.0", locked: original.LockText + "\n")
+            })
+            {
+                service.UpdateReferences([changed], true, "");
+                var installed = service.GetEnvironments().Single();
+                Require(installed.CanRemove && installed.RequiredBy.Count == 0);
+                PythonInstallPrompt? requested = null;
+                service.ConfirmInstallAsync = (prompt, _) => { requested = prompt; return Task.FromResult(false); };
+                using var lease = await service.TryRequestAsync(changed, changed.PluginId);
+                Require(lease is null && requested is { IsRepair: false } && requested.Definition == changed);
+            }
         });
 
         foreach (var link in new[] { false, true })
@@ -266,7 +300,7 @@ internal static class PythonEnvironmentChecks
             finally { cancellation.Cancel(); retire.TrySetResult(); await Observe(first); if (next is not null) await Observe(next); }
         });
 
-        Test("one caller canceling preserves consent for another waiter", async path =>
+        Test("one caller canceling preserves shared consent across plugin versions", async path =>
         {
             var fixture = WriteFixture(path, ready: false);
             using var http = new HttpClient(new NoNetwork()); using var cancellation = new CancellationTokenSource();
@@ -278,7 +312,7 @@ internal static class PythonEnvironmentChecks
             { Interlocked.Increment(ref confirmations); entered.TrySetResult(token); return decide.Task.WaitAsync(token); };
             var first = service.TryRequestAsync(fixture.Definition, "first", cancellation.Token);
             var token = await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            var second = service.TryRequestAsync(fixture.Definition, "second");
+            var second = service.TryRequestAsync(WriteDefinition(path, fixture.Definition.PluginId, "1.1.0"), "second");
             try
             {
                 cancellation.Cancel(); await Throws<OperationCanceledException>(() => first);
@@ -470,17 +504,21 @@ internal static class PythonEnvironmentChecks
 
     private sealed record Fixture(string PackageRoot, string IdentityDirectory, string? Generation, PythonEnvironmentDefinition Definition);
 
-    private static Fixture WriteFixture(string path, bool ready = true, string pluginId = "Fixture.Python")
+    private static PythonEnvironmentDefinition WriteDefinition(string path, string pluginId, string version, string id = "worker",
+        string project = "[project]\nname = \"fixture\"\nversion = \"1.0.0\"\n", string locked = "version = 1\nrevision = 5\n")
     {
         var inputs = Path.Combine(path, "inputs");
-        const string project = "[project]\nname = \"fixture\"\nversion = \"1.0.0\"\n";
-        const string locked = "version = 1\nrevision = 5\n";
         Write(Path.Combine(inputs, "pyproject.toml"), project); Write(Path.Combine(inputs, "uv.lock"), locked);
-        var definition = PythonEnvironmentDefinitions.Snapshot(new()
+        return PythonEnvironmentDefinitions.Snapshot(new()
         {
-            Id = "worker", PythonVersion = PythonEnvironmentDefinitions.SupportedPythonVersion,
+            Id = id, PythonVersion = PythonEnvironmentDefinitions.SupportedPythonVersion,
             Project = "pyproject.toml", Lock = "uv.lock", ProjectSha256 = Digest(project), LockSha256 = Digest(locked)
-        }, pluginId, "1.0.0", "Python 夹具", inputs, "win-x64");
+        }, pluginId, version, "Python 夹具", inputs, "win-x64");
+    }
+
+    private static Fixture WriteFixture(string path, bool ready = true, string pluginId = "Fixture.Python")
+    {
+        var definition = WriteDefinition(path, pluginId, "1.0.0");
         var packages = Path.Combine(path, "Packages"); var category = Path.Combine(packages, "uv");
         Write(Path.Combine(category, ".python-packages"), "TractorTool.PythonPackages.v1");
         var identity = Path.Combine(category, "Environments", definition.PluginId, definition.Identity);

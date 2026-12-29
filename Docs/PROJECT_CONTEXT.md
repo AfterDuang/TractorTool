@@ -1,8 +1,10 @@
 # TractorTool 开发上下文
 
-更新日期：2026-12-27。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
+更新日期：2026-12-29。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
 
 ## 1. 当前工作
+
+**语言环境复用**　[E199](PROJECT_HISTORY.md#evidence-environment-reuse) 允许同一插件升级或回退后沿用安装条件相同的 Python 和 Node 环境。Packages 详情显示创建版本，引用列表显示使用该环境的各版本。已有副本不自动删除。验收见[开发台账](DEVELOPMENT.md#current-status)。
 
 **项目许可**　[E194](PROJECT_HISTORY.md#evidence-mpl-distribution) 基于 `Dev / cf442fb`。宿主和官方插件统一附 [MPL-2.0](../LICENSE) 全文与[源码获取说明](../TractorTool-SOURCE.txt)，仓外插件保留作者的授权。隔离结果与待验项见[开发台账](DEVELOPMENT.md#current-status)。
 

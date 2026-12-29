@@ -124,12 +124,12 @@ public sealed class ExternalToolsViewModel : ObservableObject, IDisposable
             prompt.IsRepair ? "重新准备 Python 环境" : "准备 Python 环境",
             $"{prompt.Definition.PluginName} 需要独立的 Python {prompt.Definition.PythonVersion} 环境。\n{prompt.Definition.Description}\n\n" +
             $"来源：{prompt.Definition.Source}\n由 uv {prompt.Definition.UvVersion} 按插件锁文件安装；Python 和 uv 从官方 GitHub 下载。\n" +
-            "环境仅供此插件版本使用，不改变系统 Python。卸载插件时保留，可在 Packages 中清理。是否继续？", token);
+            "仅此插件可用，不改变系统 Python。插件升级后依赖不变可复用。卸载后可在 Packages 中清理。是否继续？", token);
         if (_service is not null) _service.Node.ConfirmInstallAsync = confirm is null ? null : (prompt, token) => confirm(
             prompt.IsRepair ? "重新准备 Node 环境" : "准备 Node 环境",
             $"{prompt.Definition.PluginName} 需要独立的 Node {prompt.Definition.NodeVersion} 环境。\n{prompt.Definition.Description}\n\n" +
             $"来源：{prompt.Definition.Source}\n由 pnpm {prompt.Definition.PnpmVersion} 按插件锁文件安装；Node 和 pnpm 从官方来源下载。\n" +
-            "环境仅供此插件版本使用，不改变系统 Node。卸载插件时保留，可在 Packages 中清理。是否继续？", token);
+            "仅此插件可用，不改变系统 Node。插件升级后依赖不变可复用。卸载后可在 Packages 中清理。是否继续？", token);
     }
     private void OnChanged()
     {

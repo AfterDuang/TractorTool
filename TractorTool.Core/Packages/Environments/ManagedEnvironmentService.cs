@@ -98,17 +98,30 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
         Notify();
     }
 
+    // Older hosts could install the same inputs for several plugin versions. Select one physical
+    // entry for requests and references, independently of disk enumeration and discovery order.
+    private Entry? Resolve(TDefinition definition) => _entries.Values
+        .Where(e => e.Definition.PluginId == definition.PluginId && e.Definition.Id == definition.Id &&
+            (e.Definition.Identity == definition.Identity || Policy.SameInputs(e.Definition, definition)))
+        .MaxBy(e => (e.Phase == PackagePhase.Ready, e.RetryValidation, e.PluginVersion));
+
+    private ILookup<Entry?, string> ResolveReferences() =>
+        _references.ToLookup(Resolve, r => $"{r.PluginName} ({r.PluginVersion})");
+
     public IReadOnlyList<EnvironmentListItem<TDefinition>> GetEnvironments()
     {
         lock (_gate)
+        {
+            var references = ResolveReferences();
             return _entries.Values.Where(e => e.Record is not null || e.Phase == PackagePhase.Failed || e.Operation is not null || e.Preparation is not null)
                 .OrderBy(e => e.Definition.PluginName).ThenBy(e => e.Definition.Id).Select(e =>
                 new EnvironmentListItem<TDefinition>(e.Definition, e.Phase, e.Error,
                     e.Record?.Generation is { } generation ? Path.Combine(e.Directory, generation) : "",
                     e.Record?.InstalledBytes, e.Users.Keys.Order().ToArray(),
-                    _references.Where(r => r.Identity == e.Definition.Identity).Select(r => $"{r.PluginName} ({r.PluginVersion})").Distinct().ToArray(),
+                    references[e].Distinct().ToArray(),
                     CanMaintain(e) && e.Phase != PackagePhase.Ready,
-                    CanRemove(e), e.Cancellation is not null)).ToArray();
+                    CanRemove(e, references), e.Cancellation is not null)).ToArray();
+        }
     }
 
     public async Task<IManagedEnvironmentLease?> TryRequestAsync(TDefinition definition, string owner,
@@ -124,10 +137,13 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
                 EnsureRunning();
                 if (definition.Rid != _rid) throw new NotSupportedException("依赖环境平台不匹配。");
                 RequireStorage();
-                if (_recordErrors.TryGetValue(IdentityDirectory(_root, definition), out var error))
-                    throw new InvalidOperationException(error);
-                if (!_entries.TryGetValue(definition.Identity, out e!))
-                    _entries.Add(definition.Identity, e = new(definition, IdentityDirectory(_root, definition)));
+                if (Resolve(definition) is { } existing) e = existing;
+                else
+                {
+                    var directory = IdentityDirectory(_root, definition);
+                    if (_recordErrors.TryGetValue(directory, out var error)) throw new InvalidOperationException(error);
+                    _entries.Add(definition.Identity, e = new(definition, directory));
+                }
                 retiring = e.PreparationCancellation?.IsCancellationRequested == true ? e.Preparation : null;
                 if (retiring is null)
                 {
@@ -139,7 +155,7 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
                         // A settings-initiated installation already has consent. Join it without taking cancellation ownership.
                         prepare = InstallationReadyAsync(operation); Observe(prepare);
                     }
-                    else prepare = e.CanValidateInstalled ? Task.FromResult(true) : e.Preparation ?? StartPreparation(e, owner);
+                    else prepare = e.CanValidateInstalled ? Task.FromResult(true) : e.Preparation ?? StartPreparation(e, definition, owner);
                     break;
                 }
             }
@@ -169,7 +185,7 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
         }
     }
 
-    private Task<bool> StartPreparation(Entry e, string owner)
+    private Task<bool> StartPreparation(Entry e, TDefinition requested, string owner)
     {
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
@@ -183,7 +199,7 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
             try
             {
                 var confirm = ConfirmInstallAsync ?? throw new InvalidOperationException("宿主尚未连接依赖环境安装确认。");
-                accepted = await confirm(new(e.Definition, owner, e.Record?.Generation is not null), cancellation.Token).ConfigureAwait(false);
+                accepted = await confirm(new(requested, owner, e.Record?.Generation is not null), cancellation.Token).ConfigureAwait(false);
                 cancellation.Token.ThrowIfCancellationRequested();
                 if (accepted)
                 {
@@ -284,7 +300,7 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
         lock (_gate)
         {
             EnsureRunning(); var e = Find(identity);
-            if (!CanRemove(e)) throw new InvalidOperationException("依赖环境仍被引用、使用或状态不明，不能清理。");
+            if (!CanRemove(e, ResolveReferences())) throw new InvalidOperationException("依赖环境仍被引用、使用或状态不明，不能清理。");
             var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             operation = e.Operation = completion.Task; _operations.Add(operation);
             _ = Task.Run(() =>
@@ -299,7 +315,7 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
                     {
                         // Validation can take time. Publish removal under the same gate as new persistent references.
                         EnsureRunning();
-                        if (!CanRemove(e, completion.Task) ||
+                        if (!CanRemove(e, ResolveReferences(), completion.Task) ||
                             !_entries.TryGetValue(identity, out var current) || !ReferenceEquals(current, e))
                             throw new InvalidOperationException("依赖环境的引用或使用状态已变化，未清理文件。");
                         Directory.Move(e.Directory, removed);
@@ -366,8 +382,8 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
     private bool CanMaintain(Entry e, Task? operation = null) =>
         _shutdown is null && !_cacheCleaning && _storageError.Length == 0 && ReferenceEquals(e.Operation, operation) &&
         e.Preparation is null && e.Users.Count == 0 && e.Requests == 0;
-    private bool CanRemove(Entry e, Task? operation = null) => CanMaintain(e, operation) && _referencesComplete &&
-        !_references.Any(d => d.Identity == e.Definition.Identity) && Directory.Exists(e.Directory);
+    private bool CanRemove(Entry e, ILookup<Entry?, string> references, Task? operation = null) =>
+        CanMaintain(e, operation) && _referencesComplete && !references.Contains(e) && Directory.Exists(e.Directory);
     private Entry Find(string identity) => _entries.TryGetValue(identity, out var entry) ? entry : throw new KeyNotFoundException("依赖环境记录不存在。");
     private void EnsureRunning() => ObjectDisposedException.ThrowIf(_shutdown is not null, this);
     private void RequireStorage() { if (_storageError.Length != 0) throw new InvalidOperationException(_storageError); }
@@ -398,6 +414,7 @@ internal sealed partial class ManagedEnvironmentService<TDefinition, TPolicy> : 
     private sealed class Entry(TDefinition definition, string directory)
     {
         internal TDefinition Definition { get; } = definition;
+        internal Version PluginVersion { get; } = Version.Parse(definition.PluginVersion);
         internal string Directory { get; } = directory;
         internal EnvironmentRecord? Record;
         internal PackagePhase Phase;

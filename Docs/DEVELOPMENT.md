@@ -1,12 +1,14 @@
 # TractorTool 开发与验收
 
-更新日期：2026-12-27。本文是**唯一的当前实现和验收台账**。设计见 [架构](ARCHITECTURE.md)，简短交接见 [开发上下文](PROJECT_CONTEXT.md)，旧命令、实施过程与逐轮证据见 [项目历史](PROJECT_HISTORY.md)。
+更新日期：2026-12-29。本文是**唯一的当前实现和验收台账**。设计见 [架构](ARCHITECTURE.md)，简短交接见 [开发上下文](PROJECT_CONTEXT.md)，旧命令、实施过程与逐轮证据见 [项目历史](PROJECT_HISTORY.md)。
 
 入口：[当前实现](#current-status) · [开发操作](#workflow) · [本地产物](#local-artifacts) · [验收台账](#acceptance) · [下一步](#next)。
 
 <a id="current-status"></a>
 
 ## 1. 当前状态
+
+**宿主 · Python 和 Node 环境复用**　[E199](PROJECT_HISTORY.md#evidence-environment-reuse) 基于 `Dev / f3b9c80`。仅更新插件版本、名称或说明时，安装条件相同的环境可跨版本复用。旧目录、安装记录、迁移格式及公开 SDK 保持兼容。隔离回归通过，Core 478/478、离屏集成 126/126，237 个发布宿主文件哈希不变。实际大环境的升级、回退及清理仍待实机验收。
 
 **项目许可**　[E194](PROJECT_HISTORY.md#evidence-mpl-distribution) 基于 `cf442fb`。自有源码采用 [MPL-2.0](../LICENSE)。宿主、安装器载荷及官方插件 ZIP 均附许可全文和[源码获取说明](../TractorTool-SOURCE.txt)。第三方材料保留原许可，仓外工程自行授权。已发布版本不变。
 
@@ -112,7 +114,7 @@
 
 Packages 在面包屑下按“外部工具、DLL 运行库、Python 环境、Node 环境”切换；搜索、统计与批量清理范围保持一致，确认期间切类不更换已列出的清理对象。缓存按钮仅作用于当前语言分类。实现与用户反馈见 [E149](PROJECT_HISTORY.md#evidence-package-categories) / [E150](PROJECT_HISTORY.md#evidence-node-environments)，验证状态统一见 A30–A33。
 
-旧插件版本由“插件 → 清理历史版本”处理：核对弹窗中的插件和版本后确认，显式退出并重新启动；未开始执行时可取消，失败保留请求供重启重试。旧回退目录或清单已手动删除也走此入口，不直接修改管理记录。重启完成后，再到 Packages 检查旧版本依赖是否已无引用并按需清理；本功能不合并 Python/Node 环境。
+旧插件版本由“插件 → 清理历史版本”处理。核对弹窗中的插件和版本后确认，显式退出并重新启动。未开始执行时可取消，失败保留请求供重启重试。旧回退目录或清单已手动删除也走此入口，不直接修改管理记录。重启后到 Packages 查看引用，当前版本复用的环境仍受保护，其他无引用、无占用的旧副本可按需清理。
 
 插件管理恢复提示沿用插件页“打开目录”和日志入口；若停在启动失败页，可用资源管理器按错误中的绝对路径定位。修改现场前须显式退出软件并另存副本：
 

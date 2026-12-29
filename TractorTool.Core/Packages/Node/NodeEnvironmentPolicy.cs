@@ -10,6 +10,9 @@ internal sealed class NodeEnvironmentPolicy : EnvironmentPolicy<NodeEnvironmentD
     internal override string OwnerPrefix => "Node";
     internal override bool IsCacheRegistration(string cache, DirectoryInfo entry) => NodeCacheStorage.IsProjectRegistration(cache, entry);
     internal override void Validate(NodeEnvironmentDefinition definition) => NodeEnvironmentDefinitions.Validate(definition);
+    internal override bool SameInputs(NodeEnvironmentDefinition installed, NodeEnvironmentDefinition requested) =>
+        installed == requested with { Identity = installed.Identity, PluginVersion = installed.PluginVersion,
+            PluginName = installed.PluginName, Description = installed.Description };
     internal override string RuntimePath(string generation, NodeEnvironmentDefinition definition) =>
         NodeEnvironmentDefinitions.NodeExecutable(generation, definition);
     internal override ProcessRequest PrepareRequest(ProcessRequest request)

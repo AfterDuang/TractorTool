@@ -40,10 +40,10 @@ public sealed class EnvironmentCardViewModel : ObservableObject
     public string Attribution => $"{_item.Runtime} {_item.RuntimeVersion} · {_item.Tool} {_item.ToolVersion} · {_item.Rid}";
     public string Source => _item.Source;
     public string Directory => _item.Directory;
-    public string SearchText => $"{Name} {_item.PluginId} {_item.EnvironmentId} {_item.PluginVersion} {Attribution}";
+    public string SearchText => $"{Name} {_item.PluginId} {_item.EnvironmentId} {_item.PluginVersion} {Attribution} {RequiredBy}";
     public string RequiredBy => "引用插件：" + (_item.RequiredBy.Count == 0 ? "无" : string.Join("、", _item.RequiredBy));
     public string Users => "正在使用：" + (_item.Users.Count == 0 ? "无" : string.Join("、", _item.Users));
-    public string IdentityText => $"插件 {_item.PluginId} {_item.PluginVersion}\n环境 {_item.EnvironmentId}\n安装身份 {Identity}";
+    public string IdentityText => $"创建环境的插件：{_item.PluginId} {_item.PluginVersion}\n环境 {_item.EnvironmentId}\n安装身份 {Identity}";
     public string CleanupName => $"{_item.PluginName} {_item.PluginVersion} · 环境 {_item.EnvironmentId} · {_item.Runtime} {_item.RuntimeVersion}";
     public long InstalledBytes => _item.InstalledBytes ?? 0;
     public string SizeText => _item.InstalledBytes is { } size ? $"占用 {size / 1048576d:0.0} MiB（含独立运行时）" : "";

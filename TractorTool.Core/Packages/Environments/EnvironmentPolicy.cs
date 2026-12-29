@@ -35,6 +35,8 @@ internal abstract class EnvironmentPolicy<TDefinition> where TDefinition : class
     internal string CacheOwner => "TractorTool." + OwnerPrefix + "Cache.v1";
     internal string EnvironmentOwner => "TractorTool." + OwnerPrefix + "Environment.v1\n";
     internal abstract void Validate(TDefinition definition);
+    // Keep the persisted identity for ownership. Only the requesting version and display metadata may differ.
+    internal abstract bool SameInputs(TDefinition installed, TDefinition requested);
     internal abstract string RuntimePath(string generation, TDefinition definition);
     internal virtual string RuntimeDirectory(string generation) => Path.Combine(generation, "environment");
     internal abstract ProcessRequest PrepareRequest(ProcessRequest request);

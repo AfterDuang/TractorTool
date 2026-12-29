@@ -68,6 +68,8 @@ ZIP 版也使用上述数据目录。数据迁移不移动插件程序；卸载�
 
 插件页“清理历史版本”先预览具体版本，确认后重启清理旧程序并解除对应回退记录；数据、恢复快照和下载依赖保留。已手动删除的旧回退目录也可通过此入口处理，之后再到 Packages 清理无引用的旧依赖。
 
+当前开发版中，同一插件升级或回退时，环境 ID、项目文件、锁文件、来源、平台和工具链不变就能复用已校验的 Python 或 Node 环境。若旧版宿主已安装多份相同环境，Packages 会显示各版本正在引用哪一份。其余副本可在无引用、无占用后手动清理。
+
 下载内容与插件业务数据分开：工具沿用 `Packages/<包标识>`，DLL、Python、Node 分别位于 `Packages/DLL`、`Packages/uv`、`Packages/Node`。语言缓存位于数据根的 `Cache/uv`、`Cache/Node`；迁移时按原锁在新位置重建环境，验证成功后再切换。
 
 迁移成功后清理旧业务数据，默认位置保留启动定位信息。确认自定义数据目录已删除且没有未完成迁移时，下次启动在默认位置重新初始化；权限或磁盘故障不会触发重置。迁移或重置在提交新位置后中断，会先完成恢复，再启动插件；失败时保留恢复记录并提示问题。完整规则见[数据与持久化](Docs/TractorTool.md#7-数据与持久化)。
@@ -228,7 +230,7 @@ TractorTool/
 | 插件版本与依赖 | [活动与历史引用](TractorTool.Core/Plugins/PluginPackageReferences.cs)、[下载声明解析](TractorTool.Core/Packages/PackageSources.cs)、[安装确认与清理](TractorTool.Core/Packages/PackageManagement.cs) |
 | 安装、更新与回退 | [管理状态](TractorTool.Core/Plugins/PluginManager.cs)、[程序目录](TractorTool.Core/Plugins/PluginInstallation.cs)、[数据快照](TractorTool.Core/Plugins/PluginRecoverySnapshots.cs)、[历史清理请求](TractorTool.Core/Plugins/PluginHistoryCleanup.cs) |
 | 依赖来源与安装 | [申请与租约](TractorTool.Core/Packages/ExternalPackageService.cs)、[引用与确认](TractorTool.Core/Packages/PackageManagement.cs)、[来源配置](TractorTool.Core/Packages/DependencySourceCatalog.cs)、[声明解析](TractorTool.Core/Packages/PackageSources.cs)、[制品准备](TractorTool.Core/Packages/PackageInstaller.cs)、[安装与恢复](TractorTool.Core/Packages/PackageStorage.cs)、[收据校验](TractorTool.Core/Packages/PackageReceipt.cs) |
-| Python 与 Node 环境 | [运行状态](TractorTool.Core/Packages/Environments/ManagedEnvironmentService.cs)、[缓存维护](TractorTool.Core/Packages/Environments/ManagedEnvironmentCache.cs)、[共享安装流程](TractorTool.Core/Packages/Environments/EnvironmentInstaller.cs)、[环境存储](TractorTool.Core/Packages/Environments/EnvironmentStorage.cs)、[单个环境迁移](TractorTool.Core/Packages/Environments/ManagedEnvironmentMigration.cs)、[Python](TractorTool.Core/Packages/Python/)、[Node](TractorTool.Core/Packages/Node/) |
+| Python 与 Node 环境 | [跨版本复用、引用与租约](TractorTool.Core/Packages/Environments/ManagedEnvironmentService.cs)、[缓存维护](TractorTool.Core/Packages/Environments/ManagedEnvironmentCache.cs)、[共享安装流程](TractorTool.Core/Packages/Environments/EnvironmentInstaller.cs)、[环境存储](TractorTool.Core/Packages/Environments/EnvironmentStorage.cs)、[单个环境迁移](TractorTool.Core/Packages/Environments/ManagedEnvironmentMigration.cs)、[Python](TractorTool.Core/Packages/Python/)、[Node](TractorTool.Core/Packages/Node/) |
 | 工具进程 | [ProcessRunner](TractorTool.Core/Processes/ProcessRunner.cs)、[WindowsProcessSession](TractorTool/Platform/WindowsProcessSession.cs) |
 | 日志与任务 | [AppLog](TractorTool.Core/Logging/AppLog.cs)、[BackgroundTaskService](TractorTool.Core/Tasks/BackgroundTaskService.cs)；界面入口见 [运行记录](TractorTool/ViewModels/LogsViewModel.cs)、[任务进度](TractorTool/ViewModels/TasksViewModel.cs) |
 | 配置与数据位置 | [AppPaths](TractorTool.Core/Storage/AppPaths.cs)、[JsonFileStore](TractorTool.Core/Storage/JsonFileStore.cs) |
