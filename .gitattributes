@@ -3,6 +3,10 @@
 # Preserve the upstream rich-text license byte-for-byte, including its formatting.
 Plugins/TractorTool.Plugins.ClipboardHistory/Licenses/WindowsSDK.rtf binary
 # Plugin declarations hash these locked build inputs; preserve bytes across Windows/Linux checkouts.
+Plugins/TractorTool.Plugins.AiSubtitle/Python/pyproject.toml text eol=lf
+Plugins/TractorTool.Plugins.AiSubtitle/Python/uv.lock text eol=lf
+Plugins/TractorTool.Plugins.AiSubtitle/Node/package.json text eol=lf
+Plugins/TractorTool.Plugins.AiSubtitle/Node/pnpm-lock.yaml text eol=lf
 tests/PythonEnvironmentProbePlugin/Python/pyproject.toml text eol=lf
 tests/PythonEnvironmentProbePlugin/Python/uv.lock text eol=lf
 tests/NodeEnvironmentProbePlugin/Node/package.json text eol=lf

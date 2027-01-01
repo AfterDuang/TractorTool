@@ -1,0 +1,10 @@
+{
+  "name": "tractortool-ai-subtitle",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@10.34.9",
+  "dependencies": {
+    "@node-llama-cpp/win-x64-vulkan": "3.22.5",
+    "node-llama-cpp": "3.22.5"
+  }
+}

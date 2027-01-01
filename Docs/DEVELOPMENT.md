@@ -1,6 +1,6 @@
 # TractorTool 开发与验收
 
-更新日期：2026-12-29。本文是**唯一的当前实现和验收台账**。设计见 [架构](ARCHITECTURE.md)，简短交接见 [开发上下文](PROJECT_CONTEXT.md)，旧命令、实施过程与逐轮证据见 [项目历史](PROJECT_HISTORY.md)。
+更新日期：2026-12-30。本文是**唯一的当前实现和验收台账**。设计见 [架构](ARCHITECTURE.md)，简短交接见 [开发上下文](PROJECT_CONTEXT.md)，旧命令、实施过程与逐轮证据见 [项目历史](PROJECT_HISTORY.md)。
 
 入口：[当前实现](#current-status) · [开发操作](#workflow) · [本地产物](#local-artifacts) · [验收台账](#acceptance) · [下一步](#next)。
 
@@ -9,6 +9,8 @@
 ## 1. 当前状态
 
 **宿主 · Python 和 Node 环境复用**　[E199](PROJECT_HISTORY.md#evidence-environment-reuse) 基于 `Dev / f3b9c80`。仅更新插件版本、名称或说明时，安装条件相同的环境可跨版本复用。旧目录、安装记录、迁移格式及公开 SDK 保持兼容。隔离回归通过，Core 478/478、离屏集成 126/126，237 个发布宿主文件哈希不变。实际大环境的升级、回退及清理仍待实机验收。
+
+**AI 字幕 · 0.5.1 本地开发版**　[独立插件](../Plugins/TractorTool.Plugins.AiSubtitle/README.md)使用 Cohere Transcribe 2.0 2B F16 识别，支持 14 种原声语言。识别和 Index-Translate-9B 翻译依次使用 Vulkan。识别截断时局部拆分重试，仍缺失的原文可在草稿中定位补写。已完成构建、静态复核和独立打包，见 [E206](PROJECT_HISTORY.md#evidence-ai-truncation)。实机验收见 [A35](#a35)。
 
 **项目许可**　[E194](PROJECT_HISTORY.md#evidence-mpl-distribution) 基于 `cf442fb`。自有源码采用 [MPL-2.0](../LICENSE)。宿主、安装器载荷及官方插件 ZIP 均附许可全文和[源码获取说明](../TractorTool-SOURCE.txt)。第三方材料保留原许可，仓外工程自行授权。已发布版本不变。
 
@@ -153,6 +155,8 @@ SDK 版本由根 global.json 与 CI 共用。ZIP 只解压到新目录，不覆�
 
 ### 本地产物与正式发布
 
+**E206 AI 字幕独立包**　`artifacts/ai-subtitle-0.5.1/TractorTool.AiSubtitle-0.5.1.zip`。按[试用步骤](Plugins/AiSubtitle.md#下载模型与试用)更新并重启。沿用 0.5.0 的权重、Python 和 Node 环境输入及原有草稿。从媒体重新生成原文，核对截断位置及后续字幕。
+
 **E194 本地验证产物**　含安装器的分发位于 `artifacts/e194-mpl/assets/`，单独打包的视频导出插件位于 `artifacts/e194-independent/official/`。软件版本沿用 2.0.2，`sourceDirty=true` 的分发不能用于标签发布。上轮产物见 [E193](PROJECT_HISTORY.md#evidence-distribution-entry)。
 
 #### 2.0.1 发布
@@ -290,7 +294,7 @@ E164 未改变插件接口，以上既有插件包仍可使用。历史版本清
 | A32 | pnpm / Node | 无全局 Node 前提下自动准备固定工具链，按锁安装并真实调用；安装脚本/钩子不绕过策略，链接不越界，取消无残留进程 | 集成、真实网络/进程、UI | E150 用户常规反馈及 E151 隔离证据保留。E154 暴露 pnpm 正常项目登记 junction 被误拦截；E155 修复已构建并静态复核，pnpm 登记夹具已随 E163 通过。用户后续运行确认预期进程失败正确进入任务 Error；真实安装/取消、重复准备及清缓存待逐项验收。E164 单记录故障隔离已实现，坏环境原样保留；对应检查已随 E165 隔离回归通过，真实场景仍待验收。 |
 | A33 | 扩展数据与兼容 | uv/Node/DLL 分类及旧同名目录保护；多版本与回退引用、占用保护、缓存独立清理；新根重建验证后切换，失败/中断保留原数据；不修改插件代码和业务数据 | 集成、故障恢复、Windows UI | E151 分类/冲突、卸载分阶段中断、混合迁移重试及源/目标污染的隔离回归通过；含真实 AppLog 的失败启动日志与过期日志场景。E160 依赖移出前复查、来源快照及重置恢复用例已随 E163 通过。迁移重建使用安装夹具，真实语言环境迁移、磁盘断连及 Windows UI 专项未验，不标全项完成。E164 正常启动逐记录隔离，但迁移继续严格拒绝坏记录；对应检查已随 E165 隔离回归通过，真实场景仍待验收。 |
 | A34 | [PS图层导入AE](Plugins/PsToAe.md#验收方法) | 预览与重读、画布与图层尺寸、原位多选、嵌套组与显隐、剪贴、穿透背景、图层混合模式、可编辑样式、原生调整与局部蒙版、重复导入、撤销、取消和工程重开 | Windows UI、真实 PS/AE | E185 已验证单层、多选、组和调整层等混合路径，待用实际图稿复核穿透、填充、图层样式及溶解。E184 已测四组穿透与剪贴样本。E183 已测 14 类调整的创建、单选保护和部分像素结果。待核对真实工程调色、分色范围、蒙版羽化、渐变共存、撤销和重开。E182 待对比大型 PSB 耗时、峰值内存、逐张输出、切换文档与取消释放。E181 和 E179 已获用户反馈。其余待核对两种尺寸与奇数边界、嵌套定位、多选顺序、缩放与窄窗、同层多样式、图案跳过、零填充、越界渐变、目录复用与异常恢复 |
-
+| <a id="a35"></a>A35 | [AI 字幕](Plugins/AiSubtitle.md#6-验收方法) | 按锁准备环境，断网完成识别、翻译和 SRT 导出，核对 GPU 使用、同步、字幕质量、校对和取消恢复 | Windows、RTX 4090、真实模型与媒体、UI | [E206](PROJECT_HISTORY.md#evidence-ai-truncation) 待用原片复测截断恢复、缺口补写与导出确认。另验实际下载与续传、旧稿及翻译路径复用、干净环境加载、显存峰值与释放。中英日同轨对照轻声漏句、音乐误识别、标记缺失及手选时的断句、跨段同步和耗时。检查长片译名与指代、连续处理、切页、取消补译和三种导出。[E203](PROJECT_HISTORY.md#evidence-ai-context) 的翻译对照、[E202](PROJECT_HISTORY.md#evidence-ai-inference) 的旧识别、[E198](PROJECT_HISTORY.md#evidence-ai-settings) 的离屏页面和 [E196](PROJECT_HISTORY.md#evidence-ai-model-download) 的下载模拟均仅覆盖当时版本。 |
 
 ## 5. 验证与发布要求
 

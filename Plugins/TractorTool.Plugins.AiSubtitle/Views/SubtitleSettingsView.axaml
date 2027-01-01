@@ -1,0 +1,46 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="using:TractorTool.UI.Controls" xmlns:conv="using:Avalonia.Data.Converters"
+             xmlns:views="using:TractorTool.Plugins.AiSubtitle.Views" xmlns:vm="using:TractorTool.Plugins.AiSubtitle.ViewModels"
+             x:Class="TractorTool.Plugins.AiSubtitle.Views.SubtitleSettingsView" x:DataType="vm:SubtitleViewModel">
+  <Grid RowDefinitions="Auto,*">
+    <views:ActivityView Margin="0,0,12,0" />
+    <ScrollViewer Grid.Row="1" Classes="pageScroll">
+      <StackPanel Margin="0,0,16,24" Spacing="24">
+        <StackPanel Spacing="10">
+          <TextBlock Classes="sectionTitle" Text="本地模型" />
+          <TextBlock Classes="muted" Text="只生成原文时，准备语音识别模型即可。已有 GGUF 文件可拖入对应区域。" />
+          <views:ModelCard DataContext="{Binding Models.Recognition}" />
+          <views:ModelCard DataContext="{Binding Models.Translation}" />
+        </StackPanel>
+        <StackPanel Spacing="10">
+          <TextBlock Classes="sectionTitle" Text="运行环境" />
+          <TextBlock Classes="muted" Text="首次使用时会自动检查依赖。安装可能需要几分钟，可以在下载模型时提前准备。" />
+          <StackPanel Spacing="6" IsEnabled="{Binding CanEdit}">
+            <ui:SettingRow Header="语音识别" Description="FFmpeg 和 Python" Icon="Video">
+              <Button Content="准备识别环境" Command="{Binding PrepareCommand}" CommandParameter="{Binding Models.Recognition}" />
+            </ui:SettingRow>
+            <ui:SettingRow Header="对白翻译" Description="Node" Icon="Tools">
+              <Button Content="准备翻译环境" Command="{Binding PrepareCommand}" CommandParameter="{Binding Models.Translation}" />
+            </ui:SettingRow>
+          </StackPanel>
+        </StackPanel>
+        <StackPanel Spacing="10">
+          <TextBlock Classes="sectionTitle" Text="默认字幕选项" />
+          <TextBlock Classes="muted" Text="启动插件时使用，可在制作或校对时单独调整。" />
+          <ui:SettingRow Header="字幕内容" Icon="Settings">
+            <ComboBox Width="136" ItemsSource="{Binding ModeNames}" SelectedIndex="{Binding Defaults.Mode, Mode=TwoWay}"
+                      AutomationProperties.Name="默认字幕内容" />
+          </ui:SettingRow>
+          <ui:SettingRow Header="翻译为" Icon="Settings">
+            <ComboBox Width="136" ItemsSource="{Binding TargetNames}" SelectedIndex="{Binding Defaults.Target, Mode=TwoWay}"
+                      AutomationProperties.Name="默认翻译语言" />
+          </ui:SettingRow>
+          <StackPanel Spacing="6" IsVisible="{Binding Defaults.Error, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}">
+            <TextBlock Text="{Binding Defaults.Error}" Foreground="{DynamicResource AppLogErrorBrush}" />
+            <Button Command="{Binding Defaults.SaveCommand}" Content="重新保存" />
+          </StackPanel>
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

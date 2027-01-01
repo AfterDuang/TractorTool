@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "id": "TractorTool.AiSubtitle",
+  "name": "AI 字幕",
+  "version": "0.5.1",
+  "entryAssembly": "TractorTool.Plugins.AiSubtitle.dll",
+  "entryType": "TractorTool.Plugins.AiSubtitle.AiSubtitlePlugin",
+  "apiVersion": "1.10",
+  "uiApiVersion": "1.6",
+  "avaloniaVersion": "12.1.6",
+  "supportedPlatforms": ["win-x64"],
+  "dependencies": [
+    {
+      "id": "FFmpeg",
+      "version": "9.0.2",
+      "downloads": [
+        {
+          "rid": "win-x64",
+          "name": "FFmpeg / ffprobe",
+          "description": "用于视频信息读取与导出。",
+          "sha256": "60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba",
+          "license": "GPL-3.0",
+          "tools": {
+            "ffmpeg": {
+              "path": "ffmpeg-9.0.2-essentials_build/bin/ffmpeg.exe",
+              "versionPrefix": "ffmpeg version 9.0.2"
+            },
+            "ffprobe": {
+              "path": "ffmpeg-9.0.2-essentials_build/bin/ffprobe.exe",
+              "versionPrefix": "ffprobe version 9.0.2"
+            }
+          },
+          "repository": "GyanD/codexffmpeg",
+          "tag": "9.0.2",
+          "asset": "ffmpeg-9.0.2-essentials_build.zip"
+        }
+      ]
+    }
+  ],
+  "description": "在本机识别音视频对白、翻译和校对字幕，导出原文、译文或双语 SRT。",
+  "author": "TractorTool",
+  "pythonEnvironments": [
+    {
+      "id": "recognition",
+      "pythonVersion": "3.13.18",
+      "project": "Python/pyproject.toml",
+      "lock": "Python/uv.lock",
+      "projectSha256": "85ba97ea62ef30b54916290e52b7797aa59641c36085e6402b2d9e8f5e0edb6e",
+      "lockSha256": "c8a0cf5a6c8bcfe68b34f1b8d9b5d2931e6c27213b9b4fa662dfb4132d1f3a2a",
+      "source": "https://pypi.org/simple/",
+      "description": "通过 Vulkan 在本机 GPU 上运行 Cohere Transcribe 2.0 2B，识别对白并生成时间轴。模型单独选择。"
+    }
+  ],
+  "nodeEnvironments": [
+    {
+      "id": "translation",
+      "nodeVersion": "24.22.3",
+      "project": "Node/package.json",
+      "lock": "Node/pnpm-lock.yaml",
+      "projectSha256": "d53e12464823a5ed32db48df21761d539216b9c78da5d9b5fa35da29b7b9b0e4",
+      "lockSha256": "286a264aafc6077bd9c9214890392989ac2df827f69a6cac06193577a5a3fd36",
+      "source": "https://registry.npmjs.org/",
+      "description": "加载 Vulkan 推理库，用本地 Index-Translate-9B 翻译对白。模型单独选择。"
+    }
+  ]
+}

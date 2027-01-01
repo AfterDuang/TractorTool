@@ -14,7 +14,18 @@
 
 | 阶段 | 记录 |
 | --- | --- |
+| AI 字幕 | [E206 · 识别截断的局部恢复与缺口校对（2026-12-30）](#evidence-ai-truncation) |
+| AI 字幕 | [E205 · Cohere Transcribe 2.0 2B 单模型识别（2026-12-30）](#evidence-ai-cohere) |
+| AI 字幕 | [E204 · 轻声复听与结果择优（2026-12-30）](#evidence-ai-quiet) |
+| AI 字幕 | [E203 · 上下文翻译与编号对齐（2026-12-30）](#evidence-ai-context) |
+| AI 字幕 | [E202 · 识别漏句与 GPU 推理对照（2026-12-30）](#evidence-ai-inference) |
+| AI 字幕 | [E201 · Vulkan 原生库长路径与设备枚举（2026-12-30）](#evidence-ai-vulkan) |
+| AI 字幕 | [E200 · 连续处理与歌声识别选项（2026-12-29）](#evidence-ai-vocals) |
 | 宿主 | [E199 · Python 与 Node 环境跨版本复用（2026-12-29）](#evidence-environment-reuse) |
+| AI 字幕 | [E198 · 插件设置、日志与离屏验证（2026-12-29）](#evidence-ai-settings) |
+| AI 字幕 | [E197 · 本地视频、草稿、翻译和 SRT（2026-12-29）](#evidence-ai-workflow) |
+| AI 字幕 | [E196 · 模型下载、续传与离线复用（2026-12-29）](#evidence-ai-model-download) |
+| AI 字幕 | [E195 · 双环境与本地模型入口（2026-12-29）](#evidence-ai-subtitle) |
 | 分发 | [E194 · MPL-2.0 许可与源码说明（2026-12-27）](#evidence-mpl-distribution) |
 | 分发 | [E193 · 本地与 CI 分发入口（2026-12-27）](#evidence-distribution-entry) |
 | 分发 | [E192 · 插件 ZIP 与宿主文件清单（2026-12-27）](#evidence-plugin-archive-policy) |
@@ -234,6 +245,94 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 
 已查看 icon-preview.png 的浅深背景 24/32 像素素材，轮廓可辨且无裁切；未运行应用、检查程序、媒体处理或 UI 自动化，未安装更新/改用户数据/重建整包。真实导航与设置图标仍由用户确认；保留剪贴板插件和 IDE 并行修改。
 
+<a id="evidence-ai-truncation"></a>
+
+## E206 AI 字幕局部恢复与缺口校对（2026-12-30）
+
+0.5.0 在同一媒体的三次识别中均于约 11.1% 进度后报告截断，设备日志已记录 RTX 4090。这个进度是上次完成的位置，无法据此确定发生截断的准确时间或是否为重复输出。原脚本收到单段 `OutputTruncated` 后会结束整次识别。
+
+0.5.1 仅对截断段按低能量切点拆分重试，最多两层，保留原有时间偏移。仍然截断的部分在草稿中标记待补，跳过翻译，导出前提示确认。其余片段按原编号回填译文，SRT 保留时间码并连续编号。无有效原文时任务失败。两次独立只读复核分别覆盖脚本分段与进度、草稿与翻译导出，未发现阻塞问题。
+
+Python 语法编译、插件 Debug 构建和使用已发布宿主 SDK 的 `scripts/Build-Plugin.ps1` 独立打包通过，构建均为 0 警告、0 错误。复核 ZIP 中 21 个文件与打包目录一致，随包脚本、模型清单与锁文件匹配源码，四份环境输入摘要与 LF 换行符合声明。对比 0.5.0，模型清单、依赖声明、Python 和 Node 安装输入及翻译脚本不变。0.5.1 ZIP SHA256 为 `B8A61D950D26CD16AA61EC00DD2A885E1634075086566B55DF3634640F30C554`。未运行新版本推理、自动回归或 UI，原片复测与缺口处理见 [A35](DEVELOPMENT.md#a35)。
+
+<a id="evidence-ai-cohere"></a>
+
+## E205 AI 字幕改用 Cohere Transcribe 2.0 2B（2026-12-30）
+
+用户反馈 0.4.1 在轻声和配乐段误补。0.5.0 移除 Whisper、专用 CUDA 依赖、前置语音过滤、歌曲分支和增益复听，改用 [Cohere Transcribe 2.0 2B](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) 的 [Handy F16 GGUF](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/tree/c5ee570b152bafdede71a08da15a10526d889209)。核对固定提交的文件名、4,343,263,616 字节及上游 SHA256 与模型清单一致。下载和导入均以单个 GGUF 为单位，原有翻译模型、Node 安装输入和草稿格式不变。未改宿主。
+
+- 用宿主固定的 uv 0.13.10、CPython 3.13.18 重新生成 `uv.lock`。临时目录创建次版本链接被拒后，直接指定已下载的解释器路径完成锁定。识别环境仅含 NumPy 2.6.0、transcribe-cpp 和 transcribe-cpp-native 0.6.0。
+- 两位子代理分别静态复核 Vulkan 调用、分段与时间轴，以及 C#、页面、设置和宿主接入。移除旧的识别后同语切换逻辑。模型不回传检测语种，无标记的中日文自动识别可能只有整段时间，界面提示手选。
+- Python 3.13.18 内存语法编译通过。首次独立构建读取 NuGet 漏洞数据时出现 NU1900，改用本轮临时 HTTP 缓存和暂存目录后，插件 Debug 构建及 `Build-Plugin.ps1` 引用 `artifacts/plugin-host-20261229-230713-a86bd1/host` 的 Release 独立打包均为零警告、零错误。
+- `artifacts/ai-subtitle-0.5.0/TractorTool.AiSubtitle-0.5.0.zip` 的 SHA256 为 `6CAD3023D6BF322E76A2C9F1AF1CA96002DACCF71BECE9FB716BA57F48E9C341`，与旁置摘要一致。核对 21 项与构建输出、随包脚本和配置与源码、四份环境输入与清单摘要一致。未下载模型权重，未启动应用、运行插件、离屏检查或 GPU 推理，实机验收由用户进行，见 [A35](DEVELOPMENT.md#a35)。
+
+<a id="evidence-ai-quiet"></a>
+
+## E204 AI 字幕轻声复听与结果择优（2026-12-30）
+
+0.4.1 的普通模式在原文空档中局部增强小声对白，复用现有 Silero VAD 和 Whisper。仅对候选片段复听，按原时间补入。批处理重试比较可信片段的覆盖和置信度。宿主任务显示复听位置，日志区分复听段数与补入条数。未新增下载项或修改宿主。
+
+- 两位子代理静态复核后修正孤立短音节的增益、未增强候选过滤、常规复听的无声概率处理、首轮中间句保护、临时语言选择及复听进度。再复核未发现阻塞。
+- 仅对 Python 源码进行内存语法编译。插件 Debug 构建零警告，沿用 [E200](#evidence-ai-vocals) 独立打包方式，生成 `artifacts/ai-subtitle-0.4.1`。两条 NU1900 表示未取得 NuGet 漏洞数据。ZIP SHA256 为 `E8E74D52757DB8B201816CEF18A262E6E3A7A38544485B00FDBF2F35E6144234`，核对全部 21 项，模型清单、Python 安装输入与 Node 文件均与 0.4.0 相同。
+- 由用户试用。本轮未启动应用、运行推理或做媒体对照，参数为初始值。漏句、误补、耗时和时间轴仍待实测，见 [A35](DEVELOPMENT.md#a35)。
+
+<a id="evidence-ai-context"></a>
+
+## E203 AI 字幕上下文翻译与编号对齐（2026-12-30）
+
+使用本机 RTX 4090、Vulkan 34 层、Index-Translate-9B Q8_0 和受管 Node 24.22.3。输入为自编的 48 条日语对话，包含办公、购物、报平安和约见。用原独立包的 0.3.4 脚本与 0.4.0 最终脚本分别运行。表中推理包括输入处理、生成、语境和重试，不含模型准备、进程启动或宿主预检。单次读数受缓存和 GPU 状态影响。
+
+| 版本 | 模型与会话准备 | 推理 | 调用 | 结果 |
+| --- | --- | --- | --- | --- |
+| 0.3.4 | 6.77 秒 | 14.75 秒 | 24 次，其中重试 20 次 | 48 条，编号齐全 |
+| 0.4.0 | 6.89 秒 | 7.34 秒 | 1 次语境分析（1.78 秒）和 4 次翻译，无重试 | 48 条，编号齐全，平均首 token 120 ms，输出 511 token |
+
+- 旧版缺少固定键约束。新版先提取译名再概括话题，避免试验时摘要混淆名称。48 条中同一项目的三处译名一致。商店场景中婉拒袋子的回答仍可能被译为「没关系」，单句重译为「没问题」。不能由编号齐全推断语义准确率。
+- 将样本重复六次，288 条中第 4 条设为人工确认并指定译名。分两段分析，写回其余 287 个编号，无空译或重号，另 17 处项目名称都沿用「葵计划」。推理共 36.78 秒，含语境 4.74 秒。单句重译另测只返回编号 1165。重复样本不代表真实长片。
+- 相同模型的并发原型在 144 条预热样本上，单路、双路、四路推理约 16.32、18.32、16.33 秒，维持单路。请求 CUDA 时本机 Node 后端未能加载，未取得 CUDA 对照，不影响 Python 识别。保留 Vulkan 和现有权重，未下载或验证 NativeLong。
+- Node 隔离夹具覆盖自然断批、双向参考、英文词界、人工译名冲突、超长输入、拆批与存疑复核。C# 模拟租约回放分块进度、人工与过期译文、取消末行不完整、倒序补译及显式单句重译。子代理静态复核后修正词界、人工译文优先级、少量补译开销和存疑提示，复核无阻塞。未运行可见宿主，余项见 [A35](DEVELOPMENT.md#a35)。
+- Debug 构建零警告。沿用 [E200](#evidence-ai-vocals) 的独立打包方式，输出到 `artifacts/ai-subtitle-0.4.0`，两条 NU1900 表示未取得漏洞数据。ZIP SHA256 为 `BBB48AD2B9D5958785EF076A1CA8A0719C5A1A509B81F8CD18BB10C83BB79BA9`，21 项逐一核对，Python、Node 安装输入和模型清单与 0.3.4 相同。
+
+<a id="evidence-ai-inference"></a>
+
+## E202 AI 字幕识别漏句与 GPU 推理对照（2026-12-30）
+
+对照 0.3.3 独立包和 0.3.4 工作树脚本。使用本机受管 Python、Node、FFmpeg 和既有权重，RTX 4090 识别为 CUDA FP16，翻译为 Vulkan、34 层 GPU。识别输入为同一份 16 kHz 单声道 PCM，翻译输入按相同编号和原文固定。以下时长按子进程启动到退出计，不含宿主预检、音频提取和保存。单次对照会受加载缓存影响。
+
+| 输入 | 0.3.3 | 0.3.4 |
+| --- | --- | --- |
+| 91.09 秒日语片头，普通模式自动检测 | 3.93 秒，无可用文字 | 5.90 秒，检测为日语。过滤仅保留 3.5 秒，放开该窗过滤后得到 19 条 |
+| 同一片头，手选日语及歌曲模式 | 5.57 秒，21 条 | 5.61 秒，19 条。与新版普通模式及旧版歌曲模式拼接文字完全一致，均为 165 字。原 14 字短条从 340 ms 延长到 1400 ms，下一条起点未变 |
+| 4.92 秒日语短对白，自动检测 | 4.17 秒，2 条 | 4.25 秒，2 条，原文相同 |
+| 同一短对白加 2 秒静音，重复 16 次 | 两次分别 17.19、11.21 秒，存在漏句 | 5.48 秒，16 个停顿分隔区域全部有输出。以短句识别文本重复 16 次为参照，首轮旧版和新版的字符编辑距离分别为 184、6 |
+| 固定 21 条日译中 | 12.27 秒，模型就绪到最后写入 3.52 秒 | 10.78 秒，相同区间 2.55 秒，2 批无重试 |
+| 相同原文重复 4 次，84 条日译中 | 23.32 秒 | 20.30 秒，含 8 批重试。两版均无缺号、重复编号或空译文 |
+
+- 直接按定长批处理片头的试验仅得到 59 字，已放弃。只对自然分隔的短对白分批，保留束宽和词级时间戳。早期稀疏语音回退曾在长静音中产生额外字幕。加入连续信号判断后，124 秒静音后的短对白仅在原位置输出，纯静音和低幅噪声均无字幕。模拟 200 组重叠时间，核对空补识别保留可信文字、局部时间换算和语言提示优先级。
+- 旧 Node 脚本仅插入就绪计时标记。新版实际识别的 19 条另行翻译用时 10.11 秒，模型准备 6.71 秒，推理 2.31 秒。模拟乱序、缺号、空项、重号、外部编号和格式错误，16 个待译编号各写一次，跳过已译行。
+- 隔离 C# 夹具使用实际 ffprobe 输出和两段推理文件，模拟进程租约、分块状态和倒序译文。检查音轨提示、请求内容、草稿保存与读回，原文、译文和双语 SRT 均为 19 条。子代理静态复核后修正长静音和空重试，复核通过。测试数据仅在临时目录生成，未改媒体或安装插件。
+- 沿用 [E200](#evidence-ai-vocals) 构建和独立打包命令，输出到 `artifacts/ai-subtitle-0.3.4`。Debug 零警告，独立打包成功，有两条 NU1900，未获取漏洞数据。ZIP SHA256 为 `BE16959A8A4E434C921F80C02843EB37714670D88B93D813C4789A9D2A043849`，20 项与打包文件一致，Python、Node 的安装输入与锁文件自 0.2.0 起保持一致。
+- 重复样本用于压力测试，不能推算真实长片速度。文字相同和编号齐全只能验证保留与对齐，未提供人工原文或译文，不能给出准确率。未启动可见宿主，验收余项见 [A35](DEVELOPMENT.md#a35)。
+
+<a id="evidence-ai-vulkan"></a>
+
+## E201 AI 字幕 Vulkan 原生库长路径与设备枚举（2026-12-30）
+
+0.3.2 在 Node 环境就绪后约 0.6 秒即报 Vulkan 初始化失败。使用同一受管 Node 24.22.3、`node-llama-cpp` 3.22.5 和原有启动选项复现 `NoBinaryFoundError`。原生模块路径长 261 字符，`ggml-vulkan.dll` 长 260 字符。直接加载原生模块成功，普通目录未枚举出设备。对照短目录和带 Windows 扩展前缀的目录，均可加载 Vulkan 与 CPU 后端。只改变工作目录时，库仍可能返回 `gpu === false`，未采用此做法。
+
+- 0.3.3 在任务目录中联接租约的 `node_modules`，向 Node 传入 `--no-global-search-paths --preserve-symlinks`（第一项由宿主提供）。截取本版脚本至加载模型前，用合成请求验证含中文和空格的临时路径，返回 `vulkan / true / NVIDIA GeForce RTX 4090`。未读取用户字幕或模型，未启动宿主，未验证模型加载、实际推理或显存释放。
+- 用独立样本直接递归删除带联接的任务目录遇到拒绝访问。改为先非递归移除联接，再删除任务目录，复测目标目录和样本文件仍在。子代理复核了启动参数和清理顺序。测试文件已清理。
+- 沿用 [E200](#evidence-ai-vocals) 的 Debug 构建与独立打包命令，输出目录改为 `artifacts/ai-subtitle-0.3.3`。Debug 零警告，打包成功，2 条 NU1900 表示无法获取漏洞数据。ZIP SHA256 为 `7BB5FD585F5EE0A6329E89E59A87CD8F9073C384786F3FFDB4CB33F74C8BFCC1`，20 项内容与打包目录一致。对照 0.3.2，两套环境的安装输入和锁文件未变。完整验收见 [A35](DEVELOPMENT.md#a35)。
+
+<a id="evidence-ai-vocals"></a>
+
+## E200 AI 字幕连续处理与歌声识别选项（2026-12-29）
+
+0.3.2 仅调整插件。E199 允许复用已安装目录，但每次取得新租约仍会检查完整文件清单。插件改为在字幕主页面连续成功处理时复用有效租约，结束页面时释放，运行中切页不打断任务。移除每次都显示的首次安装提示。新增「歌曲或强伴奏」选项，可绕过识别前的对白过滤。区分过滤后为空、没有可用文字和无有效时间范围。两位子代理分别静态复核了租约与识别流程。
+
+- `dotnet build Plugins/TractorTool.Plugins.AiSubtitle/TractorTool.Plugins.AiSubtitle.csproj -c Debug -m:1 -nr:false -p:UseSharedCompilation=false` 与 `./scripts/Build-Plugin.ps1 -Project ./Plugins/TractorTool.Plugins.AiSubtitle/TractorTool.Plugins.AiSubtitle.csproj -HostSdkDir ./artifacts/local-publish-20261229-215122-ef14d2/host -Output ./artifacts/ai-subtitle-0.3.2` 均成功，各 2 条 NU1900，无法取得 NuGet 漏洞数据。ZIP SHA256 为 `F60146AF9D644A031EF58B1213059F849318902418227A0CACE5E11192ADBE97`，20 项内容与打包目录逐一相符。对照 0.2.0、0.3.0、0.3.1 的 ZIP，两套环境的安装输入与项目、锁文件摘要均未变化。
+- 仅构建、静态检查与打包。未运行新版离屏检查或真实媒体及 GPU 推理，截图中的空结果无法确定是前置过滤还是识别未生成有效文字。性能与效果待 [A35](DEVELOPMENT.md#a35) 实测。
+
 <a id="evidence-environment-reuse"></a>
 
 ## E199 Python 与 Node 环境跨版本复用（2026-12-29）
@@ -244,6 +343,57 @@ VideoPlugin 的导航和设置注册均增加现有 IconPath，工程复制 Asse
 - 在沙箱外用新临时目录重跑同一脚本，Core 478/478、发布宿主离屏集成 126/126，237 个宿主文件哈希不变。覆盖离线复用、项目与锁文件变化、来源隔离、回退引用、跨版本等待与取消、旧副本清理和异常副本选择。证据在 `artifacts/plugin-host-20261229-230713-a86bd1/`，汇总日志为 `artifacts/env-reuse-20261229-230713.log`。
 
 未启动真实主窗口、下载模型或操作用户的已装环境。AI 字幕的实际推理和大环境升级仍需实机验收。
+
+<a id="evidence-ai-settings"></a>
+
+## E198 AI 字幕插件设置与进度（2026-12-29）
+
+基于 E197 的未提交插件，升级至 0.3.1。旧版模型名称与来源链接落在同一网格单元，离屏在两种宽度与深浅主题均复现。模型卡片改用独立的链接行。主页面保留制作、校对与导出，新增宿主插件设置页。两页共享选项、进度及取消，模型导入校验纳入宿主有限任务。未改变插件环境声明中的项目、锁文件或运行时，跨版本环境复用交由宿主维护。
+
+- Debug 构建通过。页面边距微调前，插件 DLL 摘要前缀 `FBFB800ACF48`，真实 Core 任务服务配合模拟依赖和进程，隔离检查 67/67 通过。共 11 条公共任务，覆盖模型校验失败只记录一次、预检不入队、双向取消、模拟识别翻译、草稿与导出、日志隐私标记。
+- `./scripts/Build-Plugin.ps1 -Project ./Plugins/TractorTool.Plugins.AiSubtitle/TractorTool.Plugins.AiSubtitle.csproj -HostSdkDir ./artifacts/local-publish-20261229-215122-ef14d2/host -Output ./artifacts/ai-subtitle-0.3.1` 构建成功，出现 2 条 NU1900，NuGet 获取漏洞数据时访问被拒，漏洞审计结果未知。ZIP SHA256 为 `5F3D93FAE6E683D823DA46A84397C13D21ABB532E19F5E00C41AFF54CAA92BB5`。20 项文件逐项与打包目录比对通过。核对 0.2.0、0.3.0 和 0.3.1 三个独立包，Python 和 Node 安装输入及四个文件摘要相同，宿主复用见 [E199](#evidence-environment-reuse)。
+- 首轮布局检测发现滚动条展开区域与正文边缘相交，增加右侧留白。最终 Release DLL 摘要前缀 `87E58624EFFD`，使用 Avalonia.Headless 与 Skia 在 100% 缩放开关动画、125% 和 150% 开动画各跑同一套 202 项检查，均通过，无绑定警告。覆盖深浅主题、宽窄两档、长路径、确认下载与返回、默认值、模拟双任务、100 行草稿校对。临时夹具、截图与解包副本已清理。
+- 未打开真实主窗口、联网下载权重、申请真实环境或运行 GPU 推理。待验见 [A35](DEVELOPMENT.md#a35)。
+
+<a id="evidence-ai-workflow"></a>
+
+## E197 AI 字幕完整工作流（2026-12-29）
+
+基于 `Dev / f3b9c80` 上 E195、E196 的未提交改动，插件升至 0.3.0。移除 60 秒试用限制与固定对白，接入 FFmpeg 选轨、长音频分段识别、按编号分批翻译、多语言草稿、时间码校对和三种 SRT。模型下载与字幕处理分别使用宿主任务，允许同时提前准备环境。未改宿主、SDK 或运行依赖锁。
+
+两位子代理独立静态复核后，修正同语种或已有完整译文时的下载提示、保存失败后未保存标记、准备环境期间首次读取草稿和并发校验缓存。宿主按插件版本区分环境，Node 锁中含平台可选组件，不能由翻译模型大小推断全部安装流量。
+
+- `dotnet build Plugins/TractorTool.Plugins.AiSubtitle/TractorTool.Plugins.AiSubtitle.csproj -c Debug -m:1 -nr:false -p:UseSharedCompilation=false --no-restore` 通过，0 警告、0 错误。Debug 插件 DLL SHA256 为 `9AB42A6DC83852442B09B1EEE3ADB4BB555D0B15D1E102983D0D001074A03E7B`。
+- `./scripts/Build-Plugin.ps1 -Project ./Plugins/TractorTool.Plugins.AiSubtitle/TractorTool.Plugins.AiSubtitle.csproj -HostSdkDir ./artifacts/local-publish-20261229-215122-ef14d2/host -Output ./artifacts/ai-subtitle-0.3.0` 成功。NuGet 获取漏洞数据被拒，出现两条 NU1900，未确认漏洞审计结果。
+- 独立 ZIP 共 20 个文件，263108 字节。核对 SHA256 旁文件、两套环境项目及锁文件摘要、脚本、清单、素材与许可，并逐项比对打包展开目录。ZIP SHA256 为 `0FF1562F284C88FA29F5B2D3E780033C47A70C6B855073973695F4368D37AA91`。
+
+前期仅读取样本的媒体信息。用户决定先开发完成，再通过完整插件分步验证。本版未下载模型、安装环境、运行 GPU 推理、生成真实字幕或启动应用，未重跑上轮模拟与离屏检查。待验项见 [A35](DEVELOPMENT.md#a35)。
+
+<a id="evidence-ai-model-download"></a>
+
+## E196 AI 字幕第二阶段（2026-12-29）
+
+在 E195 的本地开发树上将模型准备提前，版本升至 0.2.0。改用插件内 HTTPS 请求按清单下载，单独准备翻译模型无需先安装 Python 识别环境。宿主、SDK 与运行依赖锁未改。复核后补齐目录联接和固定盘空间检查、服务器忽略 Range 时的接收进度、窄窗路径省略和自动滚动。
+
+- `dotnet build Plugins/TractorTool.Plugins.AiSubtitle/TractorTool.Plugins.AiSubtitle.csproj -c Debug -m:1 -nr:false -p:UseSharedCompilation=false --no-restore` 通过，0 警告、0 错误。Debug 插件 DLL SHA256 为 `2C8358CEB34B44F65B8A7A54D16B90F1CAFC0C07DC93458ABE68508D0A82ACF4`。
+- 临时 .NET 10 工程分别链接传输及模型处理源码，通过 HttpMessageHandler 与小文件离线模拟。传输 25/25，含 206 续传、200 重收、前缀内外取消、异常范围、短流、错误信息脱敏。模型文件 42/42，含本地复用、坏片段重试、目录联接、容量、预览后文件变化和已有文件保护。
+- Avalonia.Headless 与 Skia 离屏 32/32。570×405 深色与 920×650 浅色，验证两入口切换、长路径、确认区滚动和返回。使用内存清单与模拟文件，经「校验并使用」验证两个入口都能自动选中模型并保存设置。临时工程、联接、截图和模拟数据已清理。
+- `./scripts/Build-Plugin.ps1 -Project ./Plugins/TractorTool.Plugins.AiSubtitle/TractorTool.Plugins.AiSubtitle.csproj -HostSdkDir ./artifacts/local-publish-20261229-215122-ef14d2/host -Output ./artifacts/ai-subtitle-0.2.0` 独立打包成功。NuGet 漏洞数据访问被拒（NU1900），无法确认漏洞审计结果。ZIP 共 20 个文件，逐项核对展开目录与包内内容后清除重复副本。ZIP SHA256 为 `EA39BA6128E37B448CD8E0FE6E713E5F6F71BD0802D15CB2419ED4D9AACE017A`。
+
+未安装插件或运行环境，未下载真实模型、调用 GPU、打开真实主窗口或系统选择器。实机待验项见 [A35](DEVELOPMENT.md#a35)。
+
+<a id="evidence-ai-subtitle"></a>
+
+## E195 AI 字幕第一阶段（2026-12-29）
+
+基于 `Dev / f3b9c80` 的本地开发树。[AI 字幕 0.1.0](../Plugins/TractorTool.Plugins.AiSubtitle/README.md) 只引用公开 SDK。两个子代理分别复核页面与生命周期、脚本与环境策略。阶段提示改为在 UI 上下文直接更新，避免覆盖即时失败。临时 PCM 清理失败单独警告。长路径保留文件名，Vulkan 设备列表标明为可见设备。
+
+- Python 项目按 CPython 3.13.18 和 uv 0.13.10 锁定，Node 项目按 Node 24.22.3 和 pnpm 10.34.9 锁定。四份输入的 SHA256 与清单一致。pnpm 提示间接依赖 `@tinyhttp/content-disposition@2.2.4` 已停止维护。
+- `dotnet build Plugins/TractorTool.Plugins.AiSubtitle/TractorTool.Plugins.AiSubtitle.csproj -c Debug -m:1 -nr:false -p:UseSharedCompilation=false` 构建成功，0 警告、0 错误。
+- `./scripts/Build-Plugin.ps1 -Project ./Plugins/TractorTool.Plugins.AiSubtitle/TractorTool.Plugins.AiSubtitle.csproj` 成功。发布宿主 SDK 和独立构建时 NuGet 漏洞数据读取被拒（NU1900），无法确认此次漏洞审计结果。
+- `artifacts/local-publish-20261229-215122-ef14d2/plugin/TractorTool.AiSubtitle-0.1.0.zip` 共 20 个文件，SHA256 `89D72B92E6C8866F0D2DC2CE32F3DF1D454A2389D50B6311B5DFC4325C7F705B` 与旁置摘要一致。另核对包内清单、项目输入、锁、脚本、图标和许可文件与源文件逐字节一致。无模型、解释器、运行环境或宿主 SDK 副本。
+
+未安装插件或依赖、下载权重、运行应用或检查程序。未验证真实 Windows UI、Vulkan/CUDA、离线推理、显存占用和取消，见 [A35](DEVELOPMENT.md#a35)。
 
 <a id="evidence-mpl-distribution"></a>
 

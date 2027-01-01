@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Version>0.5.1</Version>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(HostSdkDir)' != ''">
+    <Reference Include="TractorTool.Contracts"><HintPath>$(HostSdkDir)/TractorTool.Contracts.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="TractorTool.UI"><HintPath>$(HostSdkDir)/TractorTool.UI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="FluentAvalonia"><HintPath>$(HostSdkDir)/FluentAvalonia.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <ItemGroup Condition="'$(HostSdkDir)' == ''">
+    <ProjectReference Include="../../TractorTool.Contracts/TractorTool.Contracts.csproj" Private="false" />
+    <ProjectReference Include="../../TractorTool.UI/TractorTool.UI.csproj" Private="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" IncludeAssets="compile;build;buildTransitive" PrivateAssets="all" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <None Update="plugin.json;NOTICE.md;Assets/**;Models.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Python/pyproject.toml;Python/uv.lock;Python/recognize.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Node/package.json;Node/pnpm-lock.yaml;Node/translate.mjs;Node/dialogue.mjs" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="RequirePublishedSdk" BeforeTargets="ResolveReferences" Condition="'$(HostSdkDir)' != ''">
+    <Error Condition="!Exists('$(HostSdkDir)/TractorTool.Contracts.dll') Or !Exists('$(HostSdkDir)/TractorTool.UI.dll')"
+           Text="HostSdkDir 必须包含已发布的 Contracts/UI DLL。" />
+  </Target>
+</Project>

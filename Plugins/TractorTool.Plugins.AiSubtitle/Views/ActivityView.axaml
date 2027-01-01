@@ -1,0 +1,29 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:conv="using:Avalonia.Data.Converters"
+             xmlns:vm="using:TractorTool.Plugins.AiSubtitle.ViewModels"
+             x:Class="TractorTool.Plugins.AiSubtitle.Views.ActivityView" x:DataType="vm:SubtitleViewModel">
+  <UserControl.Resources>
+    <DataTemplate x:Key="Status" x:DataType="vm:OperationViewModel">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,0,0,12"
+            IsVisible="{Binding Message, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}">
+        <StackPanel Spacing="6" VerticalAlignment="Center">
+          <TextBlock Text="{Binding Message}" Classes.error="{Binding IsError}" TextWrapping="Wrap"
+                     MaxLines="3" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Message}" />
+          <ProgressBar IsVisible="{Binding IsBusy}" IsIndeterminate="{Binding Indeterminate}" Value="{Binding Percent}"
+                       AutomationProperties.Name="{Binding Message}" />
+        </StackPanel>
+        <Button Grid.Column="1" IsVisible="{Binding IsBusy}" Command="{Binding CancelCommand}"
+                Content="取消" VerticalAlignment="Center" ToolTip.Tip="{Binding Message}" />
+      </Grid>
+    </DataTemplate>
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <Style Selector="TextBlock.error">
+      <Setter Property="Foreground" Value="{DynamicResource AppLogErrorBrush}" />
+    </Style>
+  </UserControl.Styles>
+  <StackPanel>
+    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource Status}" HorizontalContentAlignment="Stretch" />
+    <ContentControl Content="{Binding Models}" ContentTemplate="{StaticResource Status}" HorizontalContentAlignment="Stretch" />
+  </StackPanel>
+</UserControl>

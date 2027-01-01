@@ -1,10 +1,12 @@
 # TractorTool 开发上下文
 
-更新日期：2026-12-29。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
+更新日期：2026-12-30。本页只保留接续工作所需信息。实现、验收和未关闭项统一看 [DEVELOPMENT](DEVELOPMENT.md#current-status)，命令与逐轮证据归 [PROJECT_HISTORY](PROJECT_HISTORY.md)。
 
 ## 1. 当前工作
 
 **语言环境复用**　[E199](PROJECT_HISTORY.md#evidence-environment-reuse) 允许同一插件升级或回退后沿用安装条件相同的 Python 和 Node 环境。Packages 详情显示创建版本，引用列表显示使用该环境的各版本。已有副本不自动删除。验收见[开发台账](DEVELOPMENT.md#current-status)。
+
+**[AI 字幕](Plugins/AiSubtitle.md)**　0.5.1 独立包对 Cohere 识别截断的片段局部重试。按[试用步骤](Plugins/AiSubtitle.md#下载模型与试用)更新，可沿用 0.5.0 的模型和环境。请用原片重新生成，核对之前中断处及片尾。若出现「定位待补原文」，检查补写、补译和导出确认。实机待验项见 [A35](DEVELOPMENT.md#a35)。
 
 **项目许可**　[E194](PROJECT_HISTORY.md#evidence-mpl-distribution) 基于 `Dev / cf442fb`。宿主和官方插件统一附 [MPL-2.0](../LICENSE) 全文与[源码获取说明](../TractorTool-SOURCE.txt)，仓外插件保留作者的授权。隔离结果与待验项见[开发台账](DEVELOPMENT.md#current-status)。
 

@@ -1,0 +1,44 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="using:TractorTool.UI.Controls"
+             xmlns:vm="using:TractorTool.Plugins.AiSubtitle.ViewModels"
+             x:Class="TractorTool.Plugins.AiSubtitle.Views.ModelCard" x:DataType="vm:ModelChoice">
+  <Border x:Name="ModelDrop" Classes="card" Padding="18,16" DragDrop.AllowDrop="True">
+    <StackPanel Spacing="12">
+      <StackPanel Spacing="4">
+        <TextBlock Classes="sectionTitle" Text="{Binding Name}" TextWrapping="Wrap" />
+        <TextBlock Classes="muted" Text="{Binding Requirements}" TextWrapping="Wrap" />
+      </StackPanel>
+      <StackPanel IsVisible="{Binding !Confirming}" Spacing="12">
+        <TextBlock Text="{Binding ModelPath}" TextWrapping="NoWrap" TextTrimming="PathSegmentEllipsis"
+                   ToolTip.Tip="{Binding ModelPath}" IsVisible="{Binding HasModel}" />
+        <WrapPanel ItemSpacing="10" LineSpacing="8" IsEnabled="{Binding Owner.CanEdit}">
+          <Button Classes.accent="{Binding !HasModel}" Click="DownloadModel" Content="下载模型…" />
+          <Button Click="ChooseModel" ToolTip.Tip="{Binding Model.File.Name}">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <ui:ToolIcon Kind="Folder" FontSize="16" VerticalAlignment="Center" />
+              <TextBlock Text="选择 GGUF 文件" />
+            </StackPanel>
+          </Button>
+        </WrapPanel>
+      </StackPanel>
+      <StackPanel IsVisible="{Binding Confirming}" Spacing="8">
+        <TextBlock Text="{Binding Model.VersionLabel}" Classes="muted" TextWrapping="Wrap" />
+        <TextBlock Text="{Binding Model.File.Name}" Classes="caption" TextWrapping="Wrap" />
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <SelectableTextBlock Text="{Binding Plan?.Folder}" VerticalAlignment="Center" TextWrapping="Wrap"
+                               AutomationProperties.Name="模型保存位置" />
+          <Button Grid.Column="1" Click="ChooseLocation" Content="更改位置" IsEnabled="{Binding Owner.CanEdit}" />
+        </Grid>
+        <TextBlock Text="{Binding Plan?.Hint}" Classes="caption" TextWrapping="Wrap" />
+        <WrapPanel x:Name="Actions" ItemSpacing="12" LineSpacing="8" IsEnabled="{Binding Owner.CanEdit}">
+          <Button Classes="accent" Content="{Binding Plan?.Action}" Command="{Binding DownloadCommand}" />
+          <Button Content="返回" Command="{Binding BackCommand}" />
+        </WrapPanel>
+      </StackPanel>
+      <WrapPanel ItemSpacing="16" LineSpacing="6">
+        <HyperlinkButton Padding="0,2" Content="模型来源" NavigateUri="{Binding Model.Source}" ToolTip.Tip="{Binding Model.Source}" />
+        <HyperlinkButton Padding="0,2" Content="{Binding Model.License}" NavigateUri="{Binding Model.LicenseUrl}" ToolTip.Tip="查看模型许可" />
+      </WrapPanel>
+    </StackPanel>
+  </Border>
+</UserControl>

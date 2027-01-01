@@ -1,0 +1,217 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:conv="using:Avalonia.Data.Converters" xmlns:ui="using:TractorTool.UI.Controls"
+             xmlns:vm="using:TractorTool.Plugins.AiSubtitle.ViewModels"
+             xmlns:views="using:TractorTool.Plugins.AiSubtitle.Views"
+             xmlns:p="using:TractorTool.Plugins.AiSubtitle.Processing"
+             x:Class="TractorTool.Plugins.AiSubtitle.Views.SubtitleView" x:DataType="vm:SubtitleViewModel">
+  <UserControl.Resources>
+    <DataTemplate x:Key="SubtitleFormat" x:DataType="vm:SubtitleViewModel">
+      <WrapPanel ItemSpacing="12" LineSpacing="10">
+        <StackPanel Spacing="5">
+          <TextBlock Text="字幕内容" />
+          <ComboBox Width="136" ItemsSource="{Binding ModeNames}" SelectedIndex="{Binding ModeIndex, Mode=TwoWay}"
+                    AutomationProperties.Name="字幕内容" />
+        </StackPanel>
+        <StackPanel Spacing="5" IsVisible="{Binding UsesTranslation}">
+          <TextBlock Text="翻译为" />
+          <ComboBox Width="136" ItemsSource="{Binding TargetNames}" SelectedIndex="{Binding TargetIndex, Mode=TwoWay}"
+                    AutomationProperties.Name="翻译为" />
+        </StackPanel>
+      </WrapPanel>
+    </DataTemplate>
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <Style Selector="TextBlock.singleLine">
+      <Setter Property="TextWrapping" Value="NoWrap" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+      <Setter Property="ToolTip.Tip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
+    </Style>
+    <Style Selector="TextBox.dialogue">
+      <Setter Property="AcceptsReturn" Value="True" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="MinHeight" Value="68" />
+    </Style>
+  </UserControl.Styles>
+
+  <Grid RowDefinitions="Auto,Auto,*">
+    <StackPanel Margin="28,26,28,16" Spacing="20">
+      <Grid ColumnDefinitions="Auto,*">
+        <ui:ToolIcon x:Name="HeaderIcon" Kind="Video" FontSize="56" Margin="0,0,16,0" VerticalAlignment="Center"
+                     IsHitTestVisible="False" RenderOptions.BitmapInterpolationMode="HighQuality" AutomationProperties.AccessibilityView="Raw" />
+        <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">
+          <TextBlock Text="AI 字幕" Classes="pageTitle" />
+          <TextBlock Text="在本机识别、翻译和校对对白，导出 SRT 字幕。" Classes="muted" />
+        </StackPanel>
+      </Grid>
+      <TabStrip SelectedIndex="{Binding PageIndex, Mode=TwoWay}">
+        <TabStripItem Content="制作字幕" FontSize="16" />
+        <TabStripItem Content="校对与导出" FontSize="16" />
+      </TabStrip>
+    </StackPanel>
+    <views:ActivityView Grid.Row="1" Margin="28,0,28,0" />
+    <ScrollViewer Grid.Row="2" Classes="pageScroll" IsVisible="{Binding IsCreate}">
+      <StackPanel Margin="28,0,36,24" Spacing="20">
+        <Border x:Name="MediaDrop" Classes="card" Padding="20" DragDrop.AllowDrop="True" IsEnabled="{Binding CanEdit}">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+            <ui:ToolIcon Kind="Video" FontSize="28" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
+              <TextBlock Classes="sectionTitle singleLine" Text="{Binding MediaName}" ToolTip.Tip="{Binding MediaPath}" />
+              <TextBlock Classes="muted" Text="将一个本地文件拖到这里，或从磁盘选择。" IsVisible="{Binding !HasMedia}" />
+              <TextBlock Classes="muted singleLine" Text="{Binding MediaSummary}" IsVisible="{Binding HasMedia}" />
+            </StackPanel>
+            <Button Grid.Column="2" Content="选择文件…" Click="ChooseMedia" Classes.accent="{Binding !HasMedia}" VerticalAlignment="Center" />
+          </Grid>
+        </Border>
+        <StackPanel Spacing="14" IsEnabled="{Binding CanEdit}">
+          <TextBlock Classes="sectionTitle" Text="字幕选项" />
+          <StackPanel Spacing="5" IsVisible="{Binding HasMultipleTracks}">
+            <TextBlock Text="音轨" />
+            <ComboBox ItemsSource="{Binding Tracks}" SelectedItem="{Binding Track, Mode=TwoWay}"
+                      HorizontalAlignment="Stretch" AutomationProperties.Name="选择音轨">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="p:AudioTrack">
+                  <TextBlock Text="{Binding Label}" Classes="singleLine" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </StackPanel>
+          <WrapPanel ItemSpacing="12" LineSpacing="10">
+            <StackPanel Spacing="5">
+              <TextBlock Text="原声语言" />
+              <ComboBox Width="152" ItemsSource="{Binding SourceNames}" SelectedIndex="{Binding SourceIndex, Mode=TwoWay}"
+                        AutomationProperties.Name="原声语言" />
+            </StackPanel>
+            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource SubtitleFormat}" />
+          </WrapPanel>
+          <TextBlock Classes="caption" Text="{Binding SourceHint}" TextWrapping="Wrap"
+                     IsVisible="{Binding SourceHint, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}" />
+          <TextBlock Text="{Binding SetupHint}" Classes="muted" />
+          <Button Classes="accent" Content="生成字幕" Command="{Binding GenerateCommand}" IsVisible="{Binding !MissingModel}" />
+        </StackPanel>
+        <ContentControl IsVisible="{Binding MissingModel}" Content="{Binding RequiredModel}" HorizontalContentAlignment="Stretch">
+          <ContentControl.ContentTemplate>
+            <DataTemplate x:DataType="vm:ModelChoice">
+              <views:ModelCard />
+            </DataTemplate>
+          </ContentControl.ContentTemplate>
+        </ContentControl>
+        <TextBlock Classes="caption" Text="管理模型、提前准备环境或更改默认选项，请前往「设置 → 插件设置 → AI 字幕」。" />
+      </StackPanel>
+    </ScrollViewer>
+
+    <Grid Grid.Row="2" IsVisible="{Binding IsEditor}" RowDefinitions="Auto,*" RowSpacing="12"
+          IsEnabled="{Binding CanEdit}" Margin="28,0,28,20">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+        <TextBlock Text="本地草稿" VerticalAlignment="Center" />
+        <ComboBox Grid.Column="1" ItemsSource="{Binding Entries}" SelectedItem="{Binding Entry, Mode=TwoWay}"
+                  HorizontalAlignment="Stretch" PlaceholderText="选择已保存的草稿" AutomationProperties.Name="本地草稿">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="p:ProjectEntry">
+              <TextBlock Text="{Binding Label}" Classes="singleLine" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <Button Grid.Column="2" Content="打开草稿" Command="{Binding OpenCommand}" />
+        <Button Grid.Column="3" Content="删除草稿…" Click="DeleteDraft"
+                IsEnabled="{Binding Entry, Converter={x:Static conv:ObjectConverters.IsNotNull}}" />
+      </Grid>
+      <StackPanel Grid.Row="1" IsVisible="{Binding !HasProject}" Spacing="12" VerticalAlignment="Center" HorizontalAlignment="Center">
+        <TextBlock Classes="muted" Text="打开上方草稿继续校对，或从视频开始制作字幕。" />
+        <Button Content="制作字幕" Command="{Binding CreateCommand}" HorizontalAlignment="Center" />
+      </StackPanel>
+      <Grid Grid.Row="1" IsVisible="{Binding HasProject}" RowDefinitions="Auto,*" RowSpacing="10">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+          <TextBlock Classes="singleLine" Text="{Binding ProjectSummary}" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Content="{Binding GapAction}" Click="NextGap" ToolTip.Tip="跳转到下一段待补原文"
+                  IsVisible="{Binding GapAction, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}" />
+          <Button Grid.Column="2" Content="保存草稿" Command="{Binding SaveCommand}" />
+          <Button Grid.Column="3" Content="导出 SRT…" Classes="accent" Click="Export" />
+        </Grid>
+        <Grid Grid.Row="1" ColumnSpacing="14">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="*" MinWidth="312" />
+          </Grid.ColumnDefinitions>
+          <ListBox x:Name="Timeline" ItemsSource="{Binding Lines}" SelectedItem="{Binding SelectedLine, Mode=TwoWay}"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="字幕时间轴">
+            <ListBox.Styles>
+              <Style Selector="ListBoxItem">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="Padding" Value="10,8,16,8" />
+              </Style>
+            </ListBox.Styles>
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="p:SubtitleLine">
+                <StackPanel Spacing="4">
+                  <WrapPanel ItemSpacing="8" LineSpacing="2">
+                    <TextBlock Classes="caption" Text="{Binding Id}" />
+                    <TextBlock Classes="caption" Text="{Binding Start}" />
+                    <TextBlock Classes="caption" Text="→" />
+                    <TextBlock Classes="caption" Text="{Binding End}" />
+                  </WrapPanel>
+                  <TextBlock Text="原文待补 · 识别截断" Foreground="{DynamicResource AppLogWarningBrush}" IsVisible="{Binding IsGap}" />
+                  <StackPanel Spacing="4" IsVisible="{Binding !IsGap}">
+                    <TextBlock Classes="singleLine" Text="{Binding Text}" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6"
+                          IsVisible="{Binding $parent[UserControl].((vm:SubtitleViewModel)DataContext).UsesTranslation}">
+                      <TextBlock Classes="singleLine muted" Text="{Binding Translation}" />
+                      <TextBlock Grid.Column="1" Classes="caption" Text="待更新" IsVisible="{Binding NeedsTranslation}" />
+                      <TextBlock Grid.Column="1" Classes="caption" Text="已校对" IsVisible="{Binding Reviewed}" />
+                    </Grid>
+                  </StackPanel>
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <ScrollViewer Grid.Column="1" Classes="pageScroll">
+            <StackPanel Spacing="12" Margin="0,0,16,4">
+              <ContentControl Content="{Binding}" ContentTemplate="{StaticResource SubtitleFormat}" />
+              <StackPanel IsVisible="{Binding UsesTranslation}">
+                <Button Content="翻译缺失和待更新的字幕…" Click="Translate" IsVisible="{Binding Models.Translation.HasModel}" />
+                <Expander Header="准备翻译模型" IsVisible="{Binding !Models.Translation.HasModel}" HorizontalAlignment="Stretch">
+                  <views:ModelCard DataContext="{Binding Models.Translation}" />
+                </Expander>
+              </StackPanel>
+              <StackPanel Spacing="10" IsVisible="{Binding SelectedLine, Converter={x:Static conv:ObjectConverters.IsNotNull}}">
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                  <StackPanel Spacing="5">
+                    <TextBlock Text="开始时间" />
+                    <TextBox Text="{Binding SelectedLine?.Start, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="00:00:00,000" AutomationProperties.Name="开始时间" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="5">
+                    <TextBlock Text="结束时间" />
+                    <TextBox Text="{Binding SelectedLine?.End, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="00:00:00,000" AutomationProperties.Name="结束时间" />
+                  </StackPanel>
+                </Grid>
+                <StackPanel Spacing="5">
+                  <TextBlock Text="原文" />
+                  <TextBox Classes="dialogue" Text="{Binding SelectedLine?.Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="原文" />
+                  <TextBlock Text="这段识别结果被截断，请对照音轨补写原文。留空将跳过翻译和导出。"
+                             TextWrapping="Wrap" Foreground="{DynamicResource AppLogWarningBrush}"
+                             IsVisible="{Binding SelectedLine?.IsGap, TargetNullValue=False}" />
+                </StackPanel>
+                <StackPanel Spacing="6">
+                  <StackPanel.IsVisible>
+                    <MultiBinding Converter="{x:Static conv:BoolConverters.And}">
+                      <Binding Path="UsesTranslation" />
+                      <Binding Path="!SelectedLine?.IsGap" />
+                    </MultiBinding>
+                  </StackPanel.IsVisible>
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="译文" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Content="重译此条…" Click="Retranslate" Classes="quiet" IsVisible="{Binding Models.Translation.HasModel}" />
+                  </Grid>
+                  <TextBox Classes="dialogue" Text="{Binding SelectedLine?.Translation, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="译文" />
+                  <StackPanel Spacing="6" IsVisible="{Binding SelectedLine?.IsStale, TargetNullValue=False}">
+                    <TextBlock Text="原文已修改，请核对译文或重新翻译。" Foreground="{DynamicResource AppLogWarningBrush}" />
+                    <Button Content="确认译文仍适用" Command="{Binding ConfirmCommand}" />
+                  </StackPanel>
+                </StackPanel>
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </Grid>
+    </Grid>
+  </Grid>
+</UserControl>

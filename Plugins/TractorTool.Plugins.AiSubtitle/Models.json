@@ -1,0 +1,24 @@
+{
+  "recognition": {
+    "repository": "handy-computer/cohere-transcribe-2.0-gguf",
+    "license": "Apache-2.0",
+    "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+    "revision": "c5ee570b152bafdede71a08da15a10526d889209",
+    "file": {
+      "name": "cohere-transcribe-2.0-F16.gguf",
+      "size": 4343263616,
+      "sha256": "f5a2c13d6c99ec4f86a9107c997b776bb025c934f4b517985b409b26e8bee3f2"
+    }
+  },
+  "translation": {
+    "repository": "IndexTeam/Index-Translate-9B-GGUF",
+    "license": "Apache-2.0",
+    "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+    "revision": "645939fbab839a656f1bc39975a872bc8ad749f8",
+    "file": {
+      "name": "Index-Translate-9B.Q8_0.gguf",
+      "size": 9786060224,
+      "sha256": "21c65d2f8402ee03cb90135b29d8b9eceba7d6ed4ef680c8fcede2def77b5184"
+    }
+  }
+}
